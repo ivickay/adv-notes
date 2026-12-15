@@ -62,8 +62,10 @@ object I18n {
     fun active(): Language? {
         if (choice.isNotEmpty()) return available.firstOrNull { it.tag == choice }
         val loc = Locale.getDefault()
+        // Some Android versions report Filipino as the older Tagalog code "tl".
+        val lang = if (loc.language.equals("tl", true)) "fil" else loc.language
         return available.firstOrNull { it.tag.equals(loc.toLanguageTag(), true) }
-            ?: available.firstOrNull { it.tag.substringBefore('-').equals(loc.language, true) }
+            ?: available.firstOrNull { it.tag.substringBefore('-').equals(lang, true) }
     }
 
     /** Tag of the language in effect ("en" when none). Tools use it to pick their own translation file. */
