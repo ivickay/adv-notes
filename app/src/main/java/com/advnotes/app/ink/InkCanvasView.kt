@@ -358,6 +358,7 @@ class InkCanvasView(context: Context) : View(context) {
     private var navCx = 0f; private var navCy = 0f; private var navSpan = 0f
     private var navDownTime = 0L; private var navDownX = 0f; private var navDownY = 0f
     private var navMoved = false
+    private var navStartTx = 0f; private var navStartTy = 0f
     private var lastTapTime = 0L
 
     // hover
@@ -763,7 +764,17 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = e.actionIndex
                 when {
+                    // The pen always wins over a finger already on the screen. Besides a resting
+                    // hand, this covers the phantom touches many screens report while the device
+                    // is charging: without it the pen became the second finger of a pinch, so
+                    // writing zoomed and panned the page and re-rendered it on every lift.
+                    isStylus(e.getToolType(idx)) && (mode == Mode.IDLE || mode == Mode.NAVIGATE || activeIsFinger) -> {
+                        if (mode == Mode.NAVIGATE) abandonNavigate() else if (mode != Mode.IDLE) cancelInput()
+                        markStylus()
+                        beginInput(e, idx, finger = false)
+                    }
                     mode == Mode.NAVIGATE -> resetNavAnchor(e, -1)
                     activeIsFinger && mode != Mode.IDLE -> {
                         // A second finger means zoom/pan: abandon the finger stroke.
@@ -812,6 +823,7 @@ class InkCanvasView(context: Context) : View(context) {
     private fun beginNavigate(e: MotionEvent, skip: Int) {
         mode = Mode.NAVIGATE
         directDraw = true
+        navStartTx = tx; navStartTy = ty
         navDownTime = e.eventTime; navDownX = e.x; navDownY = e.y; navMoved = e.pointerCount > 1
         swipeAnim?.cancel(); overX = 0f; overY = 0f
         navPinched = e.pointerCount > 1; navStartScale = scale
@@ -860,7 +872,23 @@ class InkCanvasView(context: Context) : View(context) {
         if (!navMoved && e.eventTime - navDownTime < 250) {
             if (e.eventTime - lastTapTime < 350) { fitPage(); lastTapTime = 0 } else lastTapTime = e.eventTime
         }
-        layerDirty = true
+        markLayerIfMoved()
+    }
+
+    /** Ends a finger pan/zoom without its tap or page-swipe effects (a pen came down). */
+    private fun abandonNavigate() {
+        swipeAnim?.cancel(); overX = 0f; overY = 0f
+        directDraw = false
+        markLayerIfMoved()
+        mode = Mode.IDLE
+    }
+
+    /**
+     * The cached layer is drawn for one viewport: re-render it only if the page really moved.
+     * A tap (or a phantom touch from charger noise) used to re-render the whole page each time.
+     */
+    private fun markLayerIfMoved() {
+        if (tx != navStartTx || ty != navStartTy || scale != navStartScale) layerDirty = true
     }
 
     // ---- tools ----

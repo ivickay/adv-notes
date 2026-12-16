@@ -271,11 +271,15 @@ fun DevLogsScreen(onBack: () -> Unit) {
     }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ai" to "AI", "tool" to tr("Tool calls"), "mcp" to "MCP", "python" to "Python", "all" to tr("All"), "llama" to tr("On-device model"))
+                listOf("ai" to "AI", "tool" to tr("Tool calls"), "mcp" to "MCP", "python" to "Python", "all" to tr("All"), "llama" to tr("On-device model"), "crash" to tr("Last crash"))
                     .forEach { (k, l) -> FilterChip(tab == k, { tab = k }, label = { Text(l) }) }
             }
             val lines = remember(v, tab) {
                 if (tab == "llama") com.advnotes.app.ai.LlamaLog.text().lines()
+                else if (tab == "crash") com.advnotes.app.AdvNotesApp.instance.crashFile.let { f ->
+                    // Shown oldest line first: the list below is reversed.
+                    if (f.exists()) f.readText().lines().reversed() else listOf(tr("No crash recorded."))
+                }
                 else DevLog.all().filter { tab == "all" || it.tag == tab }.map { "${fmt.format(Date(it.time))} [${it.tag}] ${it.text}" }
             }
             SelectionContainer {

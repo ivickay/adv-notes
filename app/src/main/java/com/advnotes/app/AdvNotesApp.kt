@@ -31,6 +31,7 @@ class AdvNotesApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        installCrashLog()
         // Lets chrome://inspect (or adb) attach to web tools in debug builds.
         if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         com.advnotes.app.i18n.I18n.init(this)
@@ -41,6 +42,28 @@ class AdvNotesApp : Application(), Configuration.Provider {
         com.advnotes.app.timetable.Reminders.schedule(this)
         com.advnotes.app.tools.ToolStorage.onAnyChange = { tool, _ ->
             if (tool == com.advnotes.app.timetable.Timetable.TOOL_ID) com.advnotes.app.timetable.TimetableWidget.refresh(this)
+        }
+    }
+
+    /** The last crash's stack trace, kept so it can be read in Settings → Developer → Logs. */
+    val crashFile get() = java.io.File(filesDir, "last_crash.txt")
+
+    private fun installCrashLog() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                val rt = Runtime.getRuntime()
+                crashFile.writeText(buildString {
+                    append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date()))
+                    append("  version ").append(BuildConfig.VERSION_NAME)
+                    append("  ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
+                    append("  Android ").append(android.os.Build.VERSION.RELEASE).append('\n')
+                    append("thread: ").append(t.name)
+                    append("  memory: ").append((rt.totalMemory() - rt.freeMemory()) shr 20).append(" / ").append(rt.maxMemory() shr 20).append(" MB\n\n")
+                    append(android.util.Log.getStackTraceString(e))
+                })
+            }
+            previous?.uncaughtException(t, e)
         }
     }
 
