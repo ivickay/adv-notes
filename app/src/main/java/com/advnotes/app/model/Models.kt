@@ -46,6 +46,22 @@ enum class PaperColor(private val en: String, val argb: Int, val dark: Boolean =
 enum class InkKind { PEN, HIGHLIGHTER }
 
 /**
+ * Writes stroke points rounded to 0.01 page units (x, y; about 2 µm on paper) and 0.001 (pressure).
+ * Full float precision made every point ~30 characters of JSON, and notebook files several times
+ * larger and slower to save than needed. Reading takes any number array, so older files still load.
+ * Non-finite values (which JSON cannot hold, and which failed the whole save) are written as 0.
+ */
+object StrokePointsSerializer : kotlinx.serialization.KSerializer<FloatArray> {
+    private val plain = kotlinx.serialization.builtins.FloatArraySerializer()
+    override val descriptor = plain.descriptor
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): FloatArray = plain.deserialize(decoder)
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: FloatArray) =
+        plain.serialize(encoder, FloatArray(value.size) { i -> round(value[i], if (i % 3 == 2) 1000f else 100f) })
+
+    fun round(v: Float, k: Float): Float = if (v.isFinite()) Math.round(v * k) / k else 0f
+}
+
+/**
  * A single ink stroke. [pts] is packed as x0, y0, p0, x1, y1, p1, ... where p is the pressure (0..1).
  * [width] is the nominal width in page units at full pressure.
  */
@@ -55,6 +71,7 @@ data class Stroke(
     val kind: InkKind = InkKind.PEN,
     val color: Int,
     val width: Float,
+    @kotlinx.serialization.Serializable(with = StrokePointsSerializer::class)
     val pts: FloatArray,
     /** When false, pressure is ignored and the stroke is drawn with a constant width. */
     val pressure: Boolean = true,
@@ -230,6 +247,10 @@ data class NotebookSummary(
 )
 
 fun Notebook.summary() = NotebookSummary(id, title, paper, paperColor, cover, pages.size, updatedAt, trashedAt)
+
+/** Names of the files in the notebook's asset folder that its pages use (imported pages, pictures, recordings). */
+fun Notebook.assetNames(): List<String> =
+    (pages.mapNotNull { it.background?.asset } + pages.flatMap { p -> p.images.map { it.asset } } + pages.flatMap { p -> p.audios.map { it.asset } }).distinct()
 
 val COVER_COLORS = listOf(
     0xFF2D4BD8.toInt(), 0xFF0F8B6F.toInt(), 0xFFD9480F.toInt(), 0xFF9C36B5.toInt(),

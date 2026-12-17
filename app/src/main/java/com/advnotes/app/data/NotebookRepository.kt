@@ -5,15 +5,22 @@ import com.advnotes.app.model.Notebook
 import com.advnotes.app.model.NotebookSummary
 import com.advnotes.app.model.TRASH_MILLIS
 import com.advnotes.app.model.summary
+import com.advnotes.app.model.assetNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+private const val NO_PAGES = "\"pages\":[]"
 
 val AppJson = Json {
     ignoreUnknownKeys = true
@@ -46,6 +53,71 @@ class NotebookRepository(context: Context) {
     val summaries: StateFlow<List<NotebookSummary>> = _summaries
 
     private fun file(id: String) = File(dir, "$id.json")
+
+    /** The notebook's file, for uploading it as it is. */
+    fun notebookFile(id: String): File? = file(id).takeIf { it.exists() }
+
+    /**
+     * What the library and sync need to know about a notebook file, kept until the file changes.
+     * Without it, every return to the library parsed every notebook in full (all their ink) just to
+     * list the titles, which made the whole app lag once notebooks grew.
+     */
+    private class Info(val modified: Long, val length: Long, val summary: NotebookSummary, val assets: List<String>)
+    private val infos = ConcurrentHashMap<String, Info>()
+
+    private fun remember(f: File, nb: Notebook): Info =
+        Info(f.lastModified(), f.length(), nb.summary(), nb.assetNames()).also { infos[f.name] = it }
+
+    private fun info(f: File): Info? {
+        infos[f.name]?.let { if (it.modified == f.lastModified() && it.length == f.length()) return it }
+        val nb = runCatching { read(f) }.getOrNull() ?: return null
+        return remember(f, nb)
+    }
+
+    /** Names of the imported files, pictures and recordings a notebook uses. */
+    suspend fun assetsOf(id: String): List<String> = withContext(Dispatchers.IO) { info(file(id))?.assets.orEmpty() }
+
+    /** Summary of one notebook (cheap: cached until its file changes). */
+    suspend fun summaryOf(id: String): NotebookSummary? = withContext(Dispatchers.IO) { file(id).takeIf { it.exists() }?.let { info(it)?.summary } }
+
+    // Notebooks are streamed to and from their files: building the whole JSON as one string first
+    // took several times the notebook's size in memory on every save.
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun read(f: File): Notebook = f.inputStream().buffered(1 shl 16).use { AppJson.decodeFromStream(Notebook.serializer(), it) }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun writeWhole(f: File, nb: Notebook) = f.outputStream().buffered(1 shl 16).use { AppJson.encodeToStream(Notebook.serializer(), nb, it) }
+
+    /**
+     * The JSON of each page of the notebook saved last, kept while the page is unchanged (pages are
+     * immutable, so "unchanged" is "the same object"). A save while writing then encodes only the
+     * page being written on instead of the whole notebook: it was all of it after every pause, which
+     * got slower with every stroke. Only touched under [mutex].
+     */
+    private class PageJson(val page: com.advnotes.app.model.Page, val bytes: ByteArray)
+    private var pageJsonFor: String? = null
+    private val pageJson = HashMap<String, PageJson>()
+
+    /** Writes [nb] to [f]: the same JSON as encoding it whole, with unchanged pages copied from [pageJson]. */
+    private fun write(f: File, nb: Notebook) {
+        val head = AppJson.encodeToString(Notebook.serializer(), nb.copy(pages = emptyList()))
+        val at = head.indexOf(NO_PAGES)
+        // Inside a JSON string every quote is escaped, so this can only be the pages field itself.
+        if (at < 0 || head.indexOf(NO_PAGES, at + 1) >= 0) { writeWhole(f, nb); return }
+        if (pageJsonFor != nb.id) { pageJson.clear(); pageJsonFor = nb.id }
+        val split = at + NO_PAGES.length - 1   // just before the "]"
+        f.outputStream().buffered(1 shl 16).use { out ->
+            out.write(head.substring(0, split).toByteArray())
+            nb.pages.forEachIndexed { i, p ->
+                if (i > 0) out.write(','.code)
+                val cached = pageJson[p.id]?.takeIf { it.page === p }
+                    ?: PageJson(p, AppJson.encodeToString(com.advnotes.app.model.Page.serializer(), p).toByteArray()).also { pageJson[p.id] = it }
+                out.write(cached.bytes)
+            }
+            out.write(head.substring(split).toByteArray())
+        }
+        if (pageJson.size > nb.pages.size) pageJson.keys.retainAll(nb.pages.map { it.id }.toSet())
+    }
     private val assetRoot = File(context.filesDir, "assets").apply { mkdirs() }
 
     /** Folder holding a notebook's imported files (PDFs, images) and audio recordings. */
@@ -53,37 +125,32 @@ class NotebookRepository(context: Context) {
     fun assetFile(notebookId: String, name: String) = File(assetDir(notebookId), name)
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
-        val list = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
-            runCatching { AppJson.decodeFromString<Notebook>(f.readText()).summary() }.getOrNull()
-        }
+        val files = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+        infos.keys.retainAll(files.map { it.name }.toSet())
+        val list = files.mapNotNull { f -> info(f)?.summary }
         _summaries.value = list.sortedByDescending { it.updatedAt }
     }
 
     suspend fun load(id: String): Notebook? = withContext(Dispatchers.IO) {
         val f = file(id)
-        if (!f.exists()) null else runCatching { AppJson.decodeFromString<Notebook>(f.readText()) }.getOrNull()
+        if (!f.exists()) null else runCatching { read(f) }.getOrNull()
     }
 
     suspend fun loadAll(): List<Notebook> = withContext(Dispatchers.IO) {
         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
-            runCatching { AppJson.decodeFromString<Notebook>(f.readText()) }.getOrNull()
+            runCatching { read(f) }.getOrNull()
         }
-    }
-
-    /** Raw JSON for upload. */
-    suspend fun rawJson(id: String): String? = withContext(Dispatchers.IO) {
-        file(id).takeIf { it.exists() }?.readText()
     }
 
     suspend fun save(nb: Notebook, touch: Boolean = true): Notebook = withContext(Dispatchers.IO) {
         mutex.withLock {
             val toSave = if (touch) nb.copy(updatedAt = System.currentTimeMillis()) else nb
             val tmp = File(dir, "${nb.id}.json.tmp")
-            tmp.writeText(AppJson.encodeToString(Notebook.serializer(), toSave))
+            write(tmp, toSave)
             if (!tmp.renameTo(file(nb.id))) {
                 file(nb.id).delete(); tmp.renameTo(file(nb.id))
             }
-            val s = toSave.summary()
+            val s = remember(file(nb.id), toSave).summary
             _summaries.value = (_summaries.value.filter { it.id != nb.id } + s).sortedByDescending { it.updatedAt }
             toSave
         }

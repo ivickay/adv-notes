@@ -239,8 +239,9 @@ class DriveSync(
     }
 
     private suspend fun upload(token: String, folder: String, id: String, existing: String?): String {
-        val nb = repo.load(id) ?: throw AiException(tr("Notebook {0} missing", id))
-        val json = repo.rawJson(id) ?: throw AiException(tr("Notebook {0} missing", id))
+        // Sent straight from the file: no need to parse the notebook or hold its JSON in memory.
+        val nb = repo.summaryOf(id) ?: throw AiException(tr("Notebook {0} missing", id))
+        val file = repo.notebookFile(id) ?: throw AiException(tr("Notebook {0} missing", id))
         val meta = buildJsonObject {
             put("name", "${nb.title.replace('/', '-')}.advnote.json")
             put("mimeType", "application/json")
@@ -252,7 +253,7 @@ class DriveSync(
         }
         val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
             .addPart(meta.toString().toRequestBody(JSON))
-            .addPart(json.toRequestBody(JSON))
+            .addPart(file.readBytes().toRequestBody(JSON))
             .build()
         val b = if (existing == null) Request.Builder().url("$UPLOAD/files?uploadType=multipart&fields=id").post(multipart)
         else Request.Builder().url("$UPLOAD/files/$existing?uploadType=multipart&fields=id").patch(multipart)
@@ -266,10 +267,8 @@ class DriveSync(
      */
     private suspend fun syncAssets(token: String, folder: String, remoteAssets: List<Remote>) {
         val have = remoteAssets.map { it.notebookId to it.asset }.toSet()
-        for (nb in repo.loadAll()) {
-            val needed = (nb.pages.mapNotNull { it.background?.asset } +
-                nb.pages.flatMap { p -> p.images.map { it.asset } } +
-                nb.pages.flatMap { p -> p.audios.map { it.asset } }).distinct()
+        for (nb in repo.summaries.value) {
+            val needed = repo.assetsOf(nb.id)
             for (name in needed) {
                 val local = repo.assetFile(nb.id, name)
                 if (local.exists() && (nb.id to name) !in have) uploadAsset(token, folder, nb.id, local)
