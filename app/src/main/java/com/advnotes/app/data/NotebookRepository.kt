@@ -62,11 +62,35 @@ class NotebookRepository(context: Context) {
      * Without it, every return to the library parsed every notebook in full (all their ink) just to
      * list the titles, which made the whole app lag once notebooks grew.
      */
-    private class Info(val modified: Long, val length: Long, val summary: NotebookSummary, val assets: List<String>)
+    @Serializable
+    private class Info(val file: String, val modified: Long, val length: Long, val summary: NotebookSummary, val assets: List<String>)
     private val infos = ConcurrentHashMap<String, Info>()
 
+    /**
+     * [infos] kept on disk, so the library lists the notebooks at once when the app starts instead
+     * of showing none until every notebook file has been read in full.
+     */
+    private val indexFile = File(context.filesDir, "notebook_index.json")
+    private val indexSer = kotlinx.serialization.builtins.ListSerializer(Info.serializer())
+
+    init {
+        runCatching { AppJson.decodeFromString(indexSer, indexFile.readText()) }.getOrNull()?.let { list ->
+            list.forEach { infos[it.file] = it }
+            _summaries.value = list.map { it.summary }.sortedByDescending { it.updatedAt }
+        }
+    }
+
+    @Synchronized
+    private fun persistIndex() {
+        runCatching {
+            val tmp = File(indexFile.path + ".tmp")
+            tmp.writeText(AppJson.encodeToString(indexSer, infos.values.toList()))
+            if (!tmp.renameTo(indexFile)) { indexFile.delete(); tmp.renameTo(indexFile) }
+        }
+    }
+
     private fun remember(f: File, nb: Notebook): Info =
-        Info(f.lastModified(), f.length(), nb.summary(), nb.assetNames()).also { infos[f.name] = it }
+        Info(f.name, f.lastModified(), f.length(), nb.summary(), nb.assetNames()).also { infos[f.name] = it }
 
     private fun info(f: File): Info? {
         infos[f.name]?.let { if (it.modified == f.lastModified() && it.length == f.length()) return it }
@@ -126,8 +150,10 @@ class NotebookRepository(context: Context) {
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val files = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+        val before = infos.values.toSet()
         infos.keys.retainAll(files.map { it.name }.toSet())
         val list = files.mapNotNull { f -> info(f)?.summary }
+        if (infos.values.toSet() != before) persistIndex()
         _summaries.value = list.sortedByDescending { it.updatedAt }
     }
 
@@ -151,6 +177,7 @@ class NotebookRepository(context: Context) {
                 file(nb.id).delete(); tmp.renameTo(file(nb.id))
             }
             val s = remember(file(nb.id), toSave).summary
+            persistIndex()
             _summaries.value = (_summaries.value.filter { it.id != nb.id } + s).sortedByDescending { it.updatedAt }
             toSave
         }
@@ -175,6 +202,7 @@ class NotebookRepository(context: Context) {
             file(id).delete()
             assetDir(id).deleteRecursively()
             _summaries.value = _summaries.value.filter { it.id != id }
+            infos.remove(file(id).name); persistIndex()
         }
         updateSyncState { st ->
             if (st.remoteIds.containsKey(id)) st.copy(tombstones = st.tombstones + id) else st
@@ -187,6 +215,7 @@ class NotebookRepository(context: Context) {
             file(id).delete()
             assetDir(id).deleteRecursively()
             _summaries.value = _summaries.value.filter { it.id != id }
+            infos.remove(file(id).name); persistIndex()
         }
     }
 

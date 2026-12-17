@@ -77,6 +77,22 @@ class NotebookSaveTest {
         assertEquals("pics", repo.summaryOf(nb.id)!!.title)
     }
 
+    @Test fun libraryListsNotebooksAtStartWithoutReadingThem() = runBlocking {
+        val nb = NotebookRepository(ctx).save(Notebook(title = "listed", pages = listOf(page())))
+        // A fresh start (new repository): the list is there before any refresh...
+        val repo = NotebookRepository(ctx)
+        assertEquals("listed", repo.summaries.value.single { it.id == nb.id }.title)
+        // ...and refresh trusts the index for unchanged files: a broken file with the same size and
+        // time would be dropped if it were read again.
+        val f = fileOf(nb.id); val t = f.lastModified(); val n = f.length()
+        f.writeText("x".repeat(n.toInt())); f.setLastModified(t)
+        repo.refresh()
+        assertEquals("listed", repo.summaries.value.single { it.id == nb.id }.title)
+        // a deleted notebook leaves the list for good
+        repo.delete(nb.id)
+        assertTrue(NotebookRepository(ctx).summaries.value.none { it.id == nb.id })
+    }
+
     @Test fun timing() = runBlocking {
         val repo = NotebookRepository(ctx)
         var nb = repo.save(Notebook(title = "big", pages = List(30) { Page(strokes = List(400) { stroke() }) }))
