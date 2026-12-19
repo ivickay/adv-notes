@@ -43,7 +43,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.HorizontalRule
@@ -935,14 +934,14 @@ private fun ToolBar(
         IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, tr("Redo")) }
         if (vertical) HorizontalDivider(Modifier.width(32.dp).padding(vertical = 6.dp))
         else VerticalDivider(Modifier.height(32.dp).padding(horizontal = 6.dp))
-        fun pick(t: Tool) { if (tool.tool == t) { if (t != Tool.LASSO && t != Tool.AI_LASSO) optionsAt = "tool" } else { optionsAt = null; onChange(tool.copy(tool = t)) } }
+        fun pick(t: Tool) { if (tool.tool == t) { optionsAt = "tool" } else { optionsAt = null; onChange(tool.copy(tool = t)) } }
         @Composable fun T(icon: ImageVector, label: String, t: Tool) = Box {
             ToolButton(icon, label, tool.tool == t) { pick(t) }
             if (tool.tool == t) ToolOptionsPopup(optionsAt == "tool", tool, onChange) { optionsAt = null }
         }
         T(Icons.Default.Draw, tr("Pen"), Tool.PEN)
         T(Icons.Default.BorderColor, tr("Highlighter"), Tool.HIGHLIGHTER)
-        T(Icons.Default.AutoFixNormal, tr("Eraser"), Tool.ERASER)
+        T(EraserIcon, tr("Eraser"), Tool.ERASER)
         T(Icons.Default.Gesture, tr("Lasso"), Tool.LASSO)
         if (aiLasso) T(Icons.Default.AutoAwesome, tr("AI lasso"), Tool.AI_LASSO)
         T(Icons.Default.HorizontalRule, tr("Line"), Tool.LINE)
@@ -966,18 +965,10 @@ private fun ToolBar(
                 FilterChip(m == tool.eraserMode, { onChange(tool.copy(eraserMode = m)) },
                     label = { Text(if (m == EraserMode.STROKE) tr("Whole stroke") else tr("Partial")) })
             }
-            Tool.AI_LASSO -> if (!vertical) Text(
-                tr("Circle a question to solve it, or your working to check it"),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-            Tool.LASSO -> if (!vertical) Text(
-                tr("Circle ink to select · then move, resize, recolour or solve with AI"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Tool.LASSO, Tool.AI_LASSO -> if (!vertical) LassoShapeChips(tool, onChange)
         }
-        if (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO) Box {
+        // The lasso has a single choice, already in the bar unless that stands upright.
+        if (vertical || (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO)) Box {
             IconButton(onClick = { optionsAt = "tune" }) { Icon(Icons.Default.Tune, tr("Tool options")) }
             ToolOptionsPopup(optionsAt == "tune", tool, onChange) { optionsAt = null }
         }
@@ -1009,6 +1000,13 @@ private fun ToolButton(icon: ImageVector, label: String, selected: Boolean, onCl
             checkedContentColor = MaterialTheme.colorScheme.onPrimary,
         ),
     ) { Icon(icon, label) }
+}
+
+/** Rectangle or freehand, shared by the lasso and the AI lasso. */
+@Composable
+private fun LassoShapeChips(tool: ToolState, onChange: (ToolState) -> Unit) {
+    FilterChip(tool.lassoRect, { onChange(tool.copy(lassoRect = true)) }, label = { Text(tr("Rectangle")) })
+    FilterChip(!tool.lassoRect, { onChange(tool.copy(lassoRect = false)) }, label = { Text(tr("Freehand")) })
 }
 
 /** Small preview of a shape, drawn with the same geometry the Shapes tool uses. */
@@ -1071,7 +1069,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                             }
                         }
                     }
-                    Tool.LASSO, Tool.AI_LASSO -> Unit
+                    Tool.LASSO, Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChips(tool, onChange) }
                 }
                 if (tool.tool == Tool.SHAPE) {
                     Text(tr("Shape"), style = MaterialTheme.typography.labelLarge)

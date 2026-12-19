@@ -189,13 +189,14 @@ For SOLVE, the app draws your solution under the question as a handwritten page:
 - The circled question is already on the page just above, so do not repeat it.
 - Start from the general formula, then substitute the numbers on the same line, chaining = signs. One step per line. Strike through terms that cancel.
 - Short red notes say why a step is done. Box the results that answer the question. End with one red sentence on what the result means physically or in practice.
+- Round numbers exactly as the student's instructions say, in every step and in the final answer.
 - If a question asks for a sketch, circuit, graph, phasor or timing diagram, draw it. Draw one too where it makes the method clearer.
 
 Write the solution as a plain HTML fragment using only these (no Markdown, LaTeX, CSS, code fences, scripts or colours of your own):
 <p>one line</p>  <h3>red step heading</h3>  <u>part title</u>  <span class="r">red note</span>  <p class="r">red line</p>
 <span class="f"><span>top</span><span>bottom</span></span> a stacked fraction (always use it instead of a slash)
 <span class="s">3x + 1</span> a square root (the sign is drawn for you)  <span class="b">12.5000 V</span> a boxed result
-<span class="o">Q</span> an overbar  <s>cancelled</s>  <sub> <sup>  <table><tr><td>  <ul><li>
+<span class="l">lim<span>s → 0</span></span> a limit, with its condition underneath  <span class="o">Q</span> an overbar  <s>cancelled</s>  <sub> <sup>  <table><tr><td>  <ul><li>
 Greek letters and symbols such as × ÷ ± ≈ ≤ ≥ ≠ π θ Ω ∞ ∫ Σ Δ → ∠ ∴ are typed directly. Write < and & in text as &lt; and &amp;.
 Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect, circle and text. Lines are black and 2.5 wide by default; put red parts in <g class="r"> with stroke="currentColor", or fill="currentColor" for dots and arrowheads. Text is font-size 22 to 26. Plan the coordinates so that no label touches a line or another label: a character is about half the font size wide. Write every label in full, and draw the bar over an inverted signal as a short line above the letter."""
 

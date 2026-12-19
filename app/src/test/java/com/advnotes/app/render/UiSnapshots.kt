@@ -124,6 +124,10 @@ class UiSnapshots {
     private fun loop(cx: Float, cy: Float, rx: Float, ry: Float, wobble: Float = 0f) =
         (0..90).map { i -> val a = i / 90f * 6.4f; (cx + cos(a) * rx + sin(a * 7) * wobble) to (cy + sin(a) * ry) }
 
+    /** Drags the rectangular lasso over the same area as [loop]. */
+    private fun box(cx: Float, cy: Float, rx: Float, ry: Float) =
+        (0..20).map { i -> val t = i / 10f - 1f; (cx + rx * t) to (cy + ry * t) }
+
     @Test fun walkthrough() {
         val app = AdvNotesApp.instance
         runBlocking {
@@ -161,7 +165,7 @@ class UiSnapshots {
 
         // lasso around the first wave: pick the lasso tool, then circle it
         rule.onNodeWithContentDescriptionCompat("Lasso")
-        pen(canvas, loop(570f, 260f, 520f, 90f), { 0.5f })
+        pen(canvas, box(570f, 260f, 520f, 90f), { 0.5f })
         assertTrue("selection made", canvas.hasSelection())
         snap("04_editor_lasso")
 
@@ -221,7 +225,7 @@ class UiSnapshots {
         // Solver sheet with subjects
         rule.onNodeWithContentDescriptionCompat("Hide panel")
         rule.onNodeWithContentDescriptionCompat("Lasso")
-        pen(canvas, loop(420f, 260f, 330f, 90f), { 0.5f })
+        pen(canvas, box(420f, 260f, 330f, 90f), { 0.5f })
         assertTrue(canvas.hasSelection())
         snap("16_selection_bar")
         rule.onNodeWithText("Solve", useUnmergedTree = true).performClick()
@@ -392,7 +396,7 @@ class UiSnapshots {
         canvas.clearSelection()
         // …and so does a small loop around just its first line
         val lx = canvas.pageToViewX(box.x); val ly = canvas.pageToViewY(box.y)
-        pen(canvas, loop(lx + 60f, ly + 14f, 90f, 30f), { 0.5f })
+        pen(canvas, box(lx + 60f, ly + 14f, 90f, 30f), { 0.5f })
         assertEquals(listOf(box.id), canvas.selectedTexts().map { it.id })
         snap("52_text_box_selected")
     }
@@ -638,9 +642,10 @@ class UiSnapshots {
             rule.waitForIdle()
             rule.onNodeWithContentDescriptionCompat("AI lasso")
             val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
-            fun circle() {
+            fun circle(freehand: Boolean = false) {
                 val a = v.pageToViewX(310f) to v.pageToViewY(352f)
-                pen(v, loop(a.first, a.second, v.pageToViewX(490f) - a.first, v.pageToViewY(462f) - a.second), { 0.5f })
+                val rx = v.pageToViewX(490f) - a.first; val ry = v.pageToViewY(462f) - a.second
+                pen(v, if (freehand) loop(a.first, a.second, rx, ry) else box(a.first, a.second, rx, ry), { 0.5f })
             }
             fun waitFor(what: String, done: () -> Boolean) {
                 repeat(100) { if (rule.runOnUiThread { done() }) return; Thread.sleep(100); ShadowLooper.idleMainLooper(60, TimeUnit.MILLISECONDS); rule.waitForIdle() }
@@ -662,7 +667,8 @@ class UiSnapshots {
             waitFor("the green tick") { marks().singleOrNull()?.color == com.advnotes.app.editor.AiLasso.GREEN }
             snap("111_ai_lasso_tick")
 
-            circle()
+            rule.onNodeWithText("Freehand").performScrollTo().performClick()
+            circle(freehand = true)
             waitFor("the solution") { v.page.images.size == 1 }
             assertTrue("drawn from the AI's page", drawn.single().contains("class=\"b\""))
             assertTrue("under the question", v.page.images[0].y > 404f && v.page.texts.isEmpty())
@@ -673,6 +679,7 @@ class UiSnapshots {
 
             // Drawing fails: the answer still arrives, as text without tags.
             com.advnotes.app.editor.SolutionRenderer.override = { _, _ -> throw IllegalStateException("no WebView") }
+            rule.onNodeWithText("Rectangle").performScrollTo().performClick()
             circle()
             waitFor("the plain solution") { v.page.texts.size == 1 }
             assertEquals("x = 4", v.page.texts[0].text)

@@ -48,6 +48,8 @@ data class ToolState(
     val eraserMode: EraserMode = EraserMode.STROKE,
     val eraserSize: Float = 28f,
     val shape: ShapeKind = ShapeKind.RECT,
+    /** Both lassos drag out a rectangle; false draws a freehand loop. */
+    val lassoRect: Boolean = true,
 )
 
 data class InputPrefs(
@@ -1045,7 +1047,10 @@ class InkCanvasView(context: Context) : View(context) {
                 for (s in 1..steps) eraseAt(lastEX + (x - lastEX) * s / steps, lastEY + (y - lastEY) * s / steps)
                 lastEX = x; lastEY = y
             }
-            Mode.LASSO -> {
+            Mode.LASSO -> if (tool.lassoRect) {
+                lassoPts.clear()
+                for (v in floatArrayOf(startX, startY, x, startY, x, y, startX, y)) lassoPts += v
+            } else {
                 if (hypot(x - lassoPts[lassoPts.size - 2], y - lassoPts[lassoPts.size - 1]) > 2f / scale) {
                     lassoPts += x; lassoPts += y
                 }
