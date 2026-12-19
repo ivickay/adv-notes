@@ -39,7 +39,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ai-lasso-pictures
-          path: app/build/snapshots/11?_ai_lasso_*.png
+          path: |
+            app/build/snapshots/11?_*.png
+            app/build/snapshots/12?_*.png
           if-no-files-found: ignore
       - name: Load release signing key
         env:

@@ -69,7 +69,7 @@ data class AppSettings(
     /** Side of the page the tools panel sits on (tablets): LEFT or RIGHT. */
     val panelSide: String = "RIGHT",
     /** Page navigation: ARROWS, HORIZONTAL, TWO_PAGE or VERTICAL. */
-    val pageNav: String = "ARROWS",
+    val pageNav: String = "VERTICAL",
     /** Look for a newer GitHub release when the library opens. */
     val checkUpdates: Boolean = true,
     /** Master switch: when false nothing is sent to an AI provider and AI buttons are hidden. */
@@ -100,6 +100,12 @@ data class AppSettings(
     val searchIndex: Boolean = false,
     /** The student's own instructions for the AI lasso (how to solve and mark). */
     val aiLassoInstructions: String = "",
+    /** Order and visibility of the toolbar's items (editor/ToolbarItems.kt); "" is the original order. */
+    val toolbarItems: String = "",
+    /** My tools as JSON; null until it is first changed. */
+    val savedTools: String? = null,
+    val showMyTools: Boolean = true,
+    val myToolsFolded: Boolean = false,
 )
 
 /**
@@ -152,7 +158,8 @@ class SettingsStore(context: Context) {
         hwEngine = prefs.getString("hwEngine", null) ?: "ON_DEVICE",
         toolbarDock = prefs.getString("toolbarDock", null) ?: "TOP",
         panelSide = prefs.getString("panelSide", null) ?: "RIGHT",
-        pageNav = prefs.getString("pageNav", null) ?: "ARROWS",
+        // A new key: continuous scrolling is the default for everyone once, also where the old default was stored.
+        pageNav = prefs.getString("pageNav2", null) ?: "VERTICAL",
         checkUpdates = prefs.getBoolean("checkUpdates", true),
         aiEnabled = prefs.getBoolean("aiEnabled", true),
         themeMode = prefs.getString("themeMode", null) ?: "SYSTEM",
@@ -168,6 +175,10 @@ class SettingsStore(context: Context) {
         mathCheck = prefs.getBoolean("mathCheck", false),
         searchIndex = prefs.getBoolean("searchIndex", false),
         aiLassoInstructions = prefs.getString("aiLassoInstructions", null) ?: "",
+        toolbarItems = prefs.getString("toolbarItems", null) ?: "",
+        savedTools = prefs.getString("savedTools", null),
+        showMyTools = prefs.getBoolean("showMyTools", true),
+        myToolsFolded = prefs.getBoolean("myToolsFolded", false),
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -186,7 +197,7 @@ class SettingsStore(context: Context) {
             .putString("hwEngine", s.hwEngine)
             .putString("toolbarDock", s.toolbarDock)
             .putString("panelSide", s.panelSide)
-            .putString("pageNav", s.pageNav)
+            .putString("pageNav2", s.pageNav)
             .putBoolean("checkUpdates", s.checkUpdates)
             .putBoolean("aiEnabled", s.aiEnabled)
             .putString("themeMode", s.themeMode)
@@ -202,6 +213,10 @@ class SettingsStore(context: Context) {
             .putBoolean("mathCheck", s.mathCheck)
             .putBoolean("searchIndex", s.searchIndex)
             .putString("aiLassoInstructions", s.aiLassoInstructions)
+            .putString("toolbarItems", s.toolbarItems)
+            .putString("savedTools", s.savedTools)
+            .putBoolean("showMyTools", s.showMyTools)
+            .putBoolean("myToolsFolded", s.myToolsFolded)
             .apply()
         _state.value = s
     }

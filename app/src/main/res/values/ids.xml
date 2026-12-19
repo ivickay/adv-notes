@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The last "go to this page" request a page view has followed. -->
+    <item name="canvas_nav" type="id" />
+</resources>

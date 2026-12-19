@@ -40,6 +40,8 @@ data class EditorUi(
     val pageIndex: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    /** Goes up whenever the view should move to [pageIndex] (not when scrolling there changed it). */
+    val nav: Int = 0,
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -47,12 +49,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(EditorUi())
     val ui: StateFlow<EditorUi> = _ui
 
+    /** Where the page was scrolled to when this notebook's tab was last shown (see InkCanvasView.docY). */
+    var savedDocY: Float? = null
+
     /** Pen, highlighter, eraser and shape settings are shared by all notebooks and kept across restarts. */
     private val toolPrefs = app.getSharedPreferences("tool_state", android.content.Context.MODE_PRIVATE)
-    private val _tool = MutableStateFlow(
+    private val _tool = a.sharedTool ?: MutableStateFlow(
         runCatching { com.advnotes.app.data.AppJson.decodeFromString(ToolState.serializer(), toolPrefs.getString("state", null)!!) }
             .getOrDefault(ToolState())
-    )
+    ).also { a.sharedTool = it }
     val tool: StateFlow<ToolState> = _tool
 
     private val _ai = MutableStateFlow<AiState>(AiState.Idle)
@@ -65,7 +70,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var dirty = false
 
     fun open(id: String) {
-        if (_ui.value.notebook?.id == id) return
+        _ui.value.notebook?.takeIf { it.id == id }?.let { nb ->
+            // Already open in a tab: a link may have asked for another page since.
+            val i = nb.pages.indexOfFirst { it.id == lastPagePrefs.getString(id, null) }
+            if (i >= 0 && i != _ui.value.pageIndex) goTo(i)
+            return
+        }
         viewModelScope.launch {
             val nb = a.repo.load(id) ?: return@launch
             val savedId = lastPagePrefs.getString(id, null)
@@ -176,8 +186,36 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun goTo(index: Int) {
         val n = _ui.value.notebook?.pages?.size ?: return
-        _ui.update { it.copy(pageIndex = index.coerceIn(0, n - 1)) }
+        _ui.update { it.copy(pageIndex = index.coerceIn(0, n - 1), nav = it.nav + 1) }
         refreshUndoFlags()
+    }
+
+    /** Scrolling reached page [index]: it is the current one now, and the view already shows it. */
+    fun scrolledTo(index: Int) {
+        val s = _ui.value
+        if (index == s.pageIndex || index !in (s.notebook?.pages?.indices ?: return)) return
+        _ui.update { it.copy(pageIndex = index) }
+        refreshUndoFlags()
+    }
+
+    /** Pulled up past the end: a new page, scrolled to. */
+    fun appendAndShow() {
+        val nb = _ui.value.notebook ?: return
+        if (nb.lockPages) return
+        appendPage()
+        goTo(nb.pages.size)
+    }
+
+    /** A picture (part of an imported page) that can be pasted or dropped anywhere, also in other notebooks. */
+    suspend fun pictureClip(picture: Pair<Bitmap, RectF>): Clip? {
+        val nb = _ui.value.notebook ?: return null
+        val page = currentPage ?: return null
+        val (bmp, r) = picture
+        val name = "img-" + com.advnotes.app.model.newId() + ".png"
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            a.repo.assetFile(nb.id, name).apply { parentFile?.mkdirs() }.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        return Clip(emptyList(), emptyList(), listOf(com.advnotes.app.model.ImageBox(asset = name, x = r.left, y = r.top, w = r.width(), h = r.height())), nb.id, page.id)
     }
 
     /** A blank page that keeps the paper of [like] (pages inherit the style of the page next to them). */
@@ -199,7 +237,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 })
             }
             val pages = nb.pages.toMutableList().apply { add(at, page) }
-            s.copy(notebook = nb.copy(pages = pages), pageIndex = at)
+            s.copy(notebook = nb.copy(pages = pages), pageIndex = at, nav = s.nav + 1)
         }
         scheduleSave(); refreshUndoFlags()
     }
@@ -211,7 +249,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (nb.lockPages) return@update s
             val at = if (before) s.pageIndex else s.pageIndex + 1
             val pages = nb.pages.toMutableList().apply { add(at, blankLike(nb.pages.getOrNull(s.pageIndex))) }
-            s.copy(notebook = nb.copy(pages = pages), pageIndex = at)
+            s.copy(notebook = nb.copy(pages = pages), pageIndex = at, nav = s.nav + 1)
         }
         scheduleSave(); refreshUndoFlags()
     }
@@ -261,7 +299,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { s ->
                     val cur = s.notebook ?: return@update s
                     val pages = cur.pages.toMutableList().apply { addAll(s.pageIndex + 1, r.notebook.pages) }
-                    s.copy(notebook = cur.copy(pages = pages), pageIndex = s.pageIndex + 1)
+                    s.copy(notebook = cur.copy(pages = pages), pageIndex = s.pageIndex + 1, nav = s.nav + 1)
                 }
                 scheduleSave(); refreshUndoFlags()
                 onResult(r.warnings.firstOrNull() ?: "Inserted ${r.notebook.pages.size} page(s)")

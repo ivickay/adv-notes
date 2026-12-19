@@ -35,6 +35,12 @@ data class Clip(
 ) {
     val isEmpty get() = strokes.isEmpty() && texts.isEmpty() && images.isEmpty() && audios.isEmpty()
     val count get() = strokes.size + texts.size + images.size + audios.size
+
+    fun bounds(): android.graphics.RectF {
+        val all = strokes.map { com.advnotes.app.ink.Geometry.bounds(it) } + texts.map { android.graphics.RectF(it.x, it.y, it.x + it.width, it.y + it.size) } +
+            images.map { android.graphics.RectF(it.x, it.y, it.x + it.w, it.y + it.h) } + audios.map { android.graphics.RectF(it.x, it.y, it.x + it.w, it.y + it.h) }
+        return all.firstOrNull()?.let { f -> android.graphics.RectF(f).apply { all.forEach { union(it) } } } ?: android.graphics.RectF()
+    }
 }
 
 /** The app's own clipboard for page items; it lasts until the app closes and works across notebooks. */

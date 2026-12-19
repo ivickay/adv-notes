@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.advnotes.app.editor.EditorScreen
 import com.advnotes.app.ui.AdvNotesTheme
 import com.advnotes.app.ui.LibraryScreen
 import com.advnotes.app.ui.SettingsScreen
@@ -45,11 +44,10 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("editor/{id}") { entry ->
-                            EditorScreen(
-                                notebookId = entry.arguments?.getString("id").orEmpty(),
-                                onBack = { nav.popBackStack() },
+                            com.advnotes.app.editor.WorkspaceScreen(
+                                openId = entry.arguments?.getString("id").orEmpty(),
+                                onLibrary = { nav.popBackStack() },
                                 onSettings = { nav.navigate("settings") },
-                                onOpenNotebook = { id -> nav.navigate("editor/$id") },
                             )
                         }
                         composable("trash") { com.advnotes.app.ui.TrashScreen(onBack = { nav.popBackStack() }) }

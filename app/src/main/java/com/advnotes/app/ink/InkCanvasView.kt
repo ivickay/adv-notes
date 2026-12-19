@@ -86,10 +86,142 @@ class InkCanvasView(context: Context) : View(context) {
         fun onLinkTap(link: com.advnotes.app.model.PageLink) {}
         /** The AI lasso closed a loop on [page]: [poly] is x, y pairs in page units. */
         fun onAiLasso(page: Page, poly: FloatArray) {}
+        /** Scrolling (or a touch) made page [index] the one being worked on; nothing needs to move. */
+        fun onActivePage(index: Int) {}
+        /** The selection is being dragged; (x, y) in view px, possibly outside this view. */
+        fun onSelectionDrag(x: Float, y: Float) {}
+        /** The dragged selection was let go. True when it was dropped somewhere else, so it stays put here. */
+        fun onSelectionDrop(x: Float, y: Float): Boolean = false
+        fun onSelectionDragCancel() {}
+    }
+
+    // ---- pages one below the other ----
+    /**
+     * All pages of the notebook in one long column. [page] is the one being worked on and keeps its own
+     * coordinates; its neighbours are drawn above and below it, and scrolling or touching one makes it [page].
+     */
+    var continuous = false
+        set(value) { if (field != value) { field = value; layerDirty = true; invalidate() } }
+    private var strip: List<Page> = emptyList()
+    private var at = 0
+    private var switching = false
+    /** Where to scroll to once the pages are there: page units from the top of the active page. */
+    var restoreDocY: Float? = null
+    /** What is at the top of the view now, in page units of the active page (for [restoreDocY]). */
+    val docY: Float get() = (insetTop - ty) / scale
+    val activeIndex: Int get() = at
+    private fun sheet(i: Int) = if (i == at) page else strip[i]
+    private fun rel(i: Int) = PageStrip.offset(at, i) { sheet(it).height }
+
+    /** Gives the canvas the notebook's pages. [jump] scrolls to page [show]; otherwise the view stays where it is. */
+    fun setPages(pages: List<Page>, show: Int, jump: Boolean) {
+        if (pages.isEmpty()) return
+        var i = pages.indexOfFirst { it.id == page.id }
+        val fresh = i < 0
+        if (fresh) i = show.coerceIn(0, pages.size - 1)
+        val old = strip
+        if (fresh || i != at || old.size != pages.size || pages.indices.any { it != i && old[it] !== pages[it] }) { layerDirty = true; invalidate() }
+        // The page under the pen must not be swapped for an older copy of itself halfway through a stroke.
+        strip = pages; at = i
+        page = pages[i]
+        if (fresh) {
+            if (width > 0) { fitPage(); restoreDocY?.let { ty = insetTop - it * scale }; restoreDocY = null; clampViewport(); afterViewportChange() }
+        } else if (jump) showPage(show, animate = true)
+    }
+
+    /** Scrolls so that page [index] starts at the top of the view. */
+    fun showPage(index: Int, animate: Boolean) {
+        val i = index.coerceIn(0, (strip.size - 1).coerceAtLeast(0))
+        stopFling()
+        activate(i)
+        if (width == 0) return
+        val from = ty
+        ty = insetTop + 16f * density; clampViewport()
+        val to = ty
+        if (!animate || abs(to - from) > 2.5f * height || abs(to - from) < 1f) { afterViewportChange(); return }
+        ty = from
+        scrollAnim = android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = 320
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+            addUpdateListener { ty = it.animatedValue as Float; directDraw = true; listener?.onViewport(); invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { directDraw = false; scrollAnim = null; afterViewportChange() }
+            })
+            start()
+        }
+    }
+    private var scrollAnim: android.animation.ValueAnimator? = null
+
+    /** Makes page [i] the active one without moving anything on screen. */
+    private fun activate(i: Int) {
+        if (i == at || i !in strip.indices) return
+        clearSelection(); stopAudio()
+        if (pendingStrokes.isNotEmpty()) layerDirty = true
+        val d = rel(i) * scale
+        val next = strip[i]
+        ty += d; navStartTy += d
+        at = i
+        switching = true; page = next; switching = false
+        refreshHits()
+        listener?.onActivePage(i)
+    }
+
+    /** The page the pen or finger at view y [vy] is on becomes the active one. */
+    fun activateAt(vy: Float) {
+        if (!continuous || strip.isEmpty()) return
+        activate(PageStrip.pageAt((vy - ty) / scale, at, strip.size) { sheet(it).height })
+    }
+
+    /** While scrolling, the page in the middle of the view is the active one (a selection keeps its page). */
+    private fun activateMiddle() {
+        if (continuous && selection == null && editingTextId == null) activateAt(insetTop + (height - insetTop - insetBottom) / 2f)
+    }
+
+    /** Links and audio cards of the page just activated, so this very touch can hit them. */
+    private fun refreshHits() {
+        linkRects = page.links.map { linkRect(it) to it }
+        audioHits = page.audios.map { AudioHit(it, AudioCards.playRect(it), AudioCards.trackHitRect(it)) }
+    }
+
+    // ---- flinging ----
+    private val scroller by lazy { android.widget.OverScroller(context) }
+    private var flinging = false
+    private var flingX = 0; private var flingY = 0
+    private var velocity: android.view.VelocityTracker? = null
+
+    private fun startFling(vx: Float, vy: Float) {
+        val least = android.view.ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2
+        if (abs(vx) < least && abs(vy) < least) return
+        flingX = 0; flingY = 0
+        val far = 1_000_000
+        scroller.fling(0, 0, vx.toInt(), vy.toInt(), -far, far, -far, far)
+        flinging = true; directDraw = true
+        postInvalidateOnAnimation()
+    }
+
+    private fun stopFling() {
+        scrollAnim?.cancel()
+        if (!flinging) return
+        flinging = false; scroller.forceFinished(true); directDraw = false
+        layerDirty = true; notifySelection(); invalidate()
+    }
+
+    override fun computeScroll() {
+        if (!flinging) return
+        if (!scroller.computeScrollOffset()) { stopFling(); return }
+        val dx = scroller.currX - flingX; val dy = scroller.currY - flingY
+        flingX = scroller.currX; flingY = scroller.currY
+        val wasX = tx; val wasY = ty
+        tx += dx; ty += dy
+        clampViewport()
+        val stuck = (dx != 0 || dy != 0) && tx == wasX && ty == wasY
+        activateMiddle()
+        notifySelection(); listener?.onViewport()
+        if (stuck) stopFling() else postInvalidateOnAnimation()
     }
 
     /** A loop the AI is working on ([note] null) or a short message about it, in page units. Not part of the page. */
-    class AiLoop(val poly: FloatArray, val note: String? = null)
+    class AiLoop(val poly: FloatArray, val note: String? = null, val pageId: String? = null)
     var aiLoops: List<AiLoop> = emptyList()
         set(value) { if (field != value) { field = value; invalidate() } }
     private val aiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
@@ -98,9 +230,9 @@ class InkCanvasView(context: Context) : View(context) {
     /** Whether the pen or a finger is in the middle of something that a page change would disturb. */
     val inputActive: Boolean get() = mode != Mode.IDLE && mode != Mode.NAVIGATE
 
-    private fun loopPath(poly: FloatArray) = Path().apply {
-        moveTo(toViewX(poly[0]), toViewY(poly[1]))
-        for (i in 2 until poly.size step 2) lineTo(toViewX(poly[i]), toViewY(poly[i + 1]))
+    private fun loopPath(poly: FloatArray, dy: Float) = Path().apply {
+        moveTo(toViewX(poly[0]), toViewY(poly[1] + dy))
+        for (i in 2 until poly.size step 2) lineTo(toViewX(poly[i]), toViewY(poly[i + 1] + dy))
         close()
     }
 
@@ -108,16 +240,19 @@ class InkCanvasView(context: Context) : View(context) {
         if (aiLoops.isEmpty()) return
         val phase = (android.os.SystemClock.uptimeMillis() % 1200) / 1200f
         for (l in aiLoops) {
+            val on = if (!continuous || l.pageId == null || l.pageId == page.id) at else strip.indexOfFirst { it.id == l.pageId }
+            if (on < 0) continue
+            val dy = if (continuous) rel(on) else 0f
             val working = l.note == null
             aiPaint.color = if (working) AI_COLOR else 0xFF868E96.toInt()
             aiPaint.strokeWidth = 2.5f * density
             aiPaint.alpha = if (working) 255 else 140
             // Dashes run round the loop while the AI works.
             aiPaint.pathEffect = DashPathEffect(floatArrayOf(12f * density, 8f * density), if (working) -phase * 20f * density else 0f)
-            canvas.drawPath(loopPath(l.poly), aiPaint)
+            canvas.drawPath(loopPath(l.poly, dy), aiPaint)
             l.note?.let { n ->
                 var left = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
-                for (i in l.poly.indices step 2) { left = min(left, toViewX(l.poly[i])); bottom = max(bottom, toViewY(l.poly[i + 1])) }
+                for (i in l.poly.indices step 2) { left = min(left, toViewX(l.poly[i])); bottom = max(bottom, toViewY(l.poly[i + 1] + dy)) }
                 aiNotePaint.color = if (paperColor.dark) 0xFFCED4DA.toInt() else 0xFF495057.toInt()
                 val room = width - 16f * density
                 var t = n
@@ -170,6 +305,8 @@ class InkCanvasView(context: Context) : View(context) {
     var page: Page = Page()
         set(value) {
             if (value === field) return
+            if (switching) { field = value; return }
+            if (continuous && strip.getOrNull(at)?.id == value.id && strip[at] !== value) strip = strip.toMutableList().also { it[at] = value }
             val switched = field.id != value.id
             val old = field
             field = value
@@ -270,24 +407,27 @@ class InkCanvasView(context: Context) : View(context) {
             }
         }
     }
-    private var scaledBg: Bitmap? = null
-    private var scaledBgSrc: Bitmap? = null
+    private class ScaledBg(val src: Bitmap, val bmp: Bitmap)
+    /** Backgrounds of the pages on screen at the current zoom, newest last. */
+    private val scaledBgs = LinkedHashMap<String, ScaledBg>(8, 0.75f, true)
     /** The page background (an imported PDF page or picture) pre-scaled for the layer, like [layerImages]. */
-    private fun layerBackground(): Bitmap? {
-        val full = backgroundBitmap() ?: return null
+    private fun layerBackground(p: Page): Bitmap? {
+        val full = backgroundBitmap(p) ?: return null
         val tw = kotlin.math.ceil(PAGE_WIDTH * scale).toInt().coerceAtLeast(1)
-        val th = kotlin.math.ceil(page.height * scale).toInt().coerceAtLeast(1)
+        val th = kotlin.math.ceil(p.height * scale).toInt().coerceAtLeast(1)
         if (tw >= full.width || th >= full.height) return full
-        scaledBg?.let { if (scaledBgSrc === full && it.width == tw && it.height == th) return it }
-        return runCatching { Bitmap.createScaledBitmap(full, tw, th, true) }.getOrNull()
-            ?.also { scaledBg = it; scaledBgSrc = full } ?: full
+        scaledBgs[p.id]?.let { if (it.src === full && it.bmp.width == tw && it.bmp.height == th) return it.bmp }
+        val bmp = runCatching { Bitmap.createScaledBitmap(full, tw, th, true) }.getOrNull() ?: return full
+        scaledBgs[p.id] = ScaledBg(full, bmp)
+        while (scaledBgs.size > 3) scaledBgs.remove(scaledBgs.keys.first())
+        return bmp
     }
     private val nowImages: (com.advnotes.app.model.ImageBox) -> Bitmap? = { im ->
         Backgrounds.renderNow(notebookId, com.advnotes.app.model.PageBackground(im.asset))
     }
 
-    private fun backgroundBitmap(): Bitmap? {
-        val bg = page.background ?: return null
+    private fun backgroundBitmap(p: Page): Bitmap? {
+        val bg = p.background ?: return null
         return Backgrounds.get(notebookId, bg) { layerDirty = true; invalidate() }
     }
 
@@ -315,8 +455,9 @@ class InkCanvasView(context: Context) : View(context) {
     var insetBottom = 0f
     fun setInsets(l: Float, t: Float, r: Float, b: Float) {
         if (l == insetLeft && t == insetTop && r == insetRight && b == insetBottom) return
+        val keep = docY
         insetLeft = l; insetTop = t; insetRight = r; insetBottom = b
-        if (width > 0) fitPage()
+        if (width > 0) { if (continuous) fitKeeping(keep) else fitPage() }
     }
     private val shadowPaint = Paint().apply { color = 0x22000000 }
     private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -376,6 +517,8 @@ class InkCanvasView(context: Context) : View(context) {
     /** Audio card to select as soon as a page containing it arrives (right after placing one). */
     var pendingSelectAudio: String? = null
     private var selection: Selection? = null
+    /** The area last circled, for taking it as a picture. */
+    private var loopArea: RectF? = null
     private var selDx = 0f; private var selDy = 0f; private var selScale = 1f
 
     // ---- audio player cards ----
@@ -431,6 +574,13 @@ class InkCanvasView(context: Context) : View(context) {
         afterViewportChange()
     }
 
+    /** Fits the page width but keeps the same spot of the document ([y] page units into the active page) at the top. */
+    private fun fitKeeping(y: Float) {
+        fitPage()
+        ty = insetTop - y * scale
+        clampViewport(); afterViewportChange()
+    }
+
     fun scrollToTop() {
         ty = insetTop + 16f * density
         clampViewport(); afterViewportChange()
@@ -442,6 +592,14 @@ class InkCanvasView(context: Context) : View(context) {
         val l = insetLeft; val t = insetTop
         val w = width - insetLeft - insetRight; val h = height - insetTop - insetBottom
         tx = if (pw + 2 * m <= w) l + (w - pw) / 2f else tx.coerceIn(l + w - pw - m, l + m)
+        if (continuous && strip.isNotEmpty()) {
+            // The whole column of pages scrolls as one.
+            val above = rel(0) * scale
+            val all = (rel(strip.size - 1) + sheet(strip.size - 1).height) * scale - above
+            val top = ty + above
+            ty = (if (all + 2 * m <= h) t + m else top.coerceIn(t + h - all - m, t + m)) - above
+            return
+        }
         ty = if (ph + 2 * m <= h) ty.coerceIn(t + m, t + max(m, h - ph - m)) else ty.coerceIn(t + h - ph - m, t + m)
     }
 
@@ -462,7 +620,10 @@ class InkCanvasView(context: Context) : View(context) {
         layer?.recycle(); layer = null
         if (w > 0 && h > 0) {
             layer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            if (!viewportInit) { viewportInit = true; fitPage() }
+            if (!viewportInit) {
+                viewportInit = true; fitPage()
+                if (strip.isNotEmpty()) restoreDocY?.let { ty = insetTop - it * scale; restoreDocY = null; clampViewport(); afterViewportChange() }
+            }
             else if (w != oldw) {
                 // width changed (panel opened/closed, rotation): refit, keeping the same spot of the document on screen
                 val docY = (insetTop - ty) / scale
@@ -496,15 +657,37 @@ class InkCanvasView(context: Context) : View(context) {
 
     private fun drawScene(c: Canvas, pageToDraw: Page, forLayer: Boolean = false) {
         c.drawColor(deskColor)
+        if (continuous) {
+            var i = at - 1
+            while (i >= 0 && toViewY(rel(i) + sheet(i).height) > 0) { drawSheet(c, strip[i], rel(i), forLayer, neighbour = true); i-- }
+            i = at + 1
+            while (i < strip.size && toViewY(rel(i)) < height) { drawSheet(c, strip[i], rel(i), forLayer, neighbour = true); i++ }
+            // Have the next imported page ready before it scrolls into view.
+            if (i < strip.size) backgroundBitmap(strip[i])
+        }
+        drawSheet(c, pageToDraw, 0f, forLayer, neighbour = false)
+    }
+
+    /** One page, [dy] page units below the active one. */
+    private fun drawSheet(c: Canvas, p: Page, dy: Float, forLayer: Boolean, neighbour: Boolean) {
         c.save()
-        c.translate(tx, ty)
+        c.translate(tx, ty + dy * scale)
         c.scale(scale, scale)
         val sh = 3f / scale
-        c.drawRect(sh, sh * 2, PAGE_WIDTH + sh, page.height + sh * 2, shadowPaint)
-        c.clipRect(0f, 0f, PAGE_WIDTH, page.height)
-        // Audio cards are not baked into the layer: they are drawn live every frame (progress).
-        renderer.drawPage(c, pageToDraw, paperStyle, paperColor, excluded(), background = if (forLayer) layerBackground() else backgroundBitmap(), images = if (forLayer) layerImages else liveImages, audioCards = false)
+        c.drawRect(sh, sh * 2, PAGE_WIDTH + sh, p.height + sh * 2, shadowPaint)
+        c.clipRect(0f, 0f, PAGE_WIDTH, p.height)
+        // The active page's audio cards are not baked into the layer: they are drawn live every frame (progress).
+        renderer.drawPage(c, p, paperStyle, paperColor, if (neighbour) emptySet() else excluded(),
+            background = if (forLayer) layerBackground(p) else backgroundBitmap(p), images = if (forLayer) layerImages else liveImages, audioCards = neighbour)
+        if (neighbour) p.links.forEach { drawLink(c, it) }
         c.restore()
+    }
+
+    private fun drawLink(c: Canvas, l: com.advnotes.app.model.PageLink): RectF {
+        val r = linkRect(l)
+        c.drawRoundRect(r, 14f, 14f, linkBg)
+        c.drawText("🔗 " + l.label.take(32), r.left + 8f, r.bottom - 8f, linkText)
+        return r
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -529,7 +712,8 @@ class InkCanvasView(context: Context) : View(context) {
         val label = swipeLabel(dir) ?: return
         val armed = abs(over) >= swipeThreshold
         val progress = (abs(over) / swipeThreshold).coerceIn(0f, 1f)
-        val text = if (armed) "Release: $label" else label
+        val text = if (continuous) (if (armed) com.advnotes.app.i18n.tr("Release to add new page") else com.advnotes.app.i18n.tr("Pull up to add a page"))
+            else if (armed) "Release: $label" else label
         val shift = rubberOf(over)
         val gap = abs(shift)
         val cx: Float; val cy: Float
@@ -544,6 +728,19 @@ class InkCanvasView(context: Context) : View(context) {
         pillPaint.alpha = alpha
         labelPaint.color = if (armed) 0xFFFFFFFF.toInt() else if (dark) 0xFFE6E6E6.toInt() else 0xFF33363C.toInt()
         labelPaint.alpha = alpha
+        if (continuous && dir > 0) {
+            // The new page peeks in from below.
+            val end = toViewY(rel(strip.size - 1) + sheet(strip.size - 1).height) + shift
+            val w = PAGE_WIDTH * scale * (0.7f + 0.2f * progress)
+            val mid = tx + PAGE_WIDTH * scale / 2f
+            pillPaint.color = paperColor.argb; pillPaint.alpha = (90 + 165 * progress).toInt()
+            c.drawRect(mid - w / 2, end + 72f * density, mid + w / 2, height + 1f, pillPaint)
+            pillPaint.color = if (armed) 0xFF3B82F6.toInt() else if (dark) 0xFF2A2D33.toInt() else 0xFFFFFFFF.toInt(); pillPaint.alpha = alpha
+            val y = end + 36f * density
+            c.drawRoundRect(RectF(mid - pw / 2, y - ph / 2, mid + pw / 2, y + ph / 2), ph / 2, ph / 2, pillPaint)
+            c.drawText(text, mid, y - (labelPaint.ascent() + labelPaint.descent()) / 2, labelPaint)
+            return
+        }
         c.save()
         if (swipeAxis == 1) c.rotate(if (dir > 0) -90f else 90f, cx, cy)
         val rr = RectF(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2)
@@ -572,7 +769,9 @@ class InkCanvasView(context: Context) : View(context) {
             drawScene(canvas, shown)
         } else {
             if (layerDirty) {
-                if (scaledImages.size > page.images.size) scaledImages.keys.retainAll(page.images.map { it.id }.toSet())
+                // Keys are "image id/asset": drop the copies of pictures that are nowhere near.
+                val near = if (continuous) strip.subList((at - 2).coerceAtLeast(0), (at + 3).coerceAtMost(strip.size)) else listOf(page)
+                if (scaledImages.size > near.sumOf { it.images.size }) scaledImages.keys.retainAll(near.flatMap { p -> p.images.map { it.id + "/" + it.asset } }.toSet())
                 drawScene(Canvas(l), page, forLayer = true)
                 layerDirty = false
                 pendingStrokes.clear()
@@ -624,12 +823,7 @@ class InkCanvasView(context: Context) : View(context) {
             AudioHit(ab, AudioCards.playRect(ab), AudioCards.trackHitRect(ab))
         }
 
-        linkRects = page.links.map { l ->
-            val r = linkRect(l)
-            canvas.drawRoundRect(r, 14f, 14f, linkBg)
-            canvas.drawText("🔗 " + l.label.take(32), r.left + 8f, r.bottom - 8f, linkText)
-            r to l
-        }
+        linkRects = page.links.map { drawLink(canvas, it) to it }
         for (m in mathMarks) {
             val c = if (m.ok) 0xFF2F9E44.toInt() else 0xFFE03131.toInt()
             markPaint.color = c; markPaint.alpha = 150
@@ -788,6 +982,8 @@ class InkCanvasView(context: Context) : View(context) {
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                stopFling()
+                if (continuous) { listener?.onTouchStart(); if (selection?.let { selTouches(it, e.x, e.y) } != true) activateAt(e.y) }
                 // An audio card's play button and progress bar take the tap; the rest of the
                 // card belongs to the tool (or to moving the card while it is selected).
                 val ax = toPageX(e.x); val ay = toPageY(e.y)
@@ -826,6 +1022,7 @@ class InkCanvasView(context: Context) : View(context) {
                     isStylus(e.getToolType(idx)) && (mode == Mode.IDLE || mode == Mode.NAVIGATE || activeIsFinger) -> {
                         if (mode == Mode.NAVIGATE) abandonNavigate() else if (mode != Mode.IDLE) cancelInput()
                         markStylus()
+                        if (selection?.let { selTouches(it, e.getX(idx), e.getY(idx)) } != true) activateAt(e.getY(idx))
                         beginInput(e, idx, finger = false)
                     }
                     mode == Mode.NAVIGATE -> resetNavAnchor(e, -1)
@@ -847,7 +1044,7 @@ class InkCanvasView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 if (mode == Mode.NAVIGATE) endNavigate(e) else if (mode != Mode.IDLE) endInput(e)
                 mode = Mode.IDLE
-                directDraw = false
+                directDraw = flinging || scrollAnim != null
                 invalidate()
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -876,6 +1073,7 @@ class InkCanvasView(context: Context) : View(context) {
     private fun beginNavigate(e: MotionEvent, skip: Int) {
         mode = Mode.NAVIGATE
         directDraw = true
+        velocity?.recycle(); velocity = android.view.VelocityTracker.obtain().apply { addMovement(e) }
         navStartTx = tx; navStartTy = ty
         navDownTime = e.eventTime; navDownX = e.x; navDownY = e.y; navMoved = e.pointerCount > 1
         swipeAnim?.cancel(); overX = 0f; overY = 0f
@@ -890,6 +1088,7 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun navigate(e: MotionEvent) {
+        velocity?.addMovement(e)
         val (cx, cy, span) = centroid(e, -1)
         if (hypot(e.x - navDownX, e.y - navDownY) > 12 * density) navMoved = true
         var newScale = scale
@@ -905,6 +1104,7 @@ class InkCanvasView(context: Context) : View(context) {
         val canSwipe = !navPinched && e.pointerCount == 1
         overX = if (canSwipe && swipeAxis == 1) rawTx - tx else 0f
         overY = if (canSwipe && swipeAxis == 2) rawTy - ty else 0f
+        activateMiddle()
         notifySelection()
         listener?.onViewport()
         invalidate()
@@ -914,7 +1114,14 @@ class InkCanvasView(context: Context) : View(context) {
         val over = if (swipeAxis == 1) overX else overY
         val dir = if (over < 0) 1 else -1
         val fire = swipeAxis != 0 && !navPinched && abs(over) >= swipeThreshold && swipeLabel(dir) != null
-        if (fire) {
+        if (continuous) {
+            settleOver(overX, overY)
+            if (fire) listener?.onSwipePage(dir)
+            else if (over == 0f && navMoved && !navPinched) velocity?.run {
+                computeCurrentVelocity(1000, 12_000f * density / 2f)
+                startFling(if (PAGE_WIDTH * scale > width - insetLeft - insetRight) xVelocity else 0f, yVelocity)
+            }
+        } else if (fire) {
             overX = 0f; overY = 0f
             listener?.onSwipePage(dir)
             // The new page slides in from the side the finger was pulling from.
@@ -923,7 +1130,7 @@ class InkCanvasView(context: Context) : View(context) {
                 if (swipeAxis == 2) -Math.signum(over) * inset * 0.5f else 0f, 280)
         } else settleOver(overX, overY)
         if (!navMoved && e.eventTime - navDownTime < 250) {
-            if (e.eventTime - lastTapTime < 350) { fitPage(); lastTapTime = 0 } else lastTapTime = e.eventTime
+            if (e.eventTime - lastTapTime < 350) { if (continuous) fitKeeping(docY) else fitPage(); lastTapTime = 0 } else lastTapTime = e.eventTime
         }
         markLayerIfMoved()
     }
@@ -945,6 +1152,12 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     // ---- tools ----
+
+    /** Whether (x, y) in view px would grab the selection or its resize handle. */
+    private fun selTouches(sel: Selection, x: Float, y: Float): Boolean {
+        val r = selViewRect(sel)
+        return r.contains(x, y) || hypot(x - r.right, y - r.bottom) < 22f * density
+    }
 
     private fun beginInput(e: MotionEvent, index: Int, finger: Boolean) {
         activePointer = e.getPointerId(index)
@@ -1056,7 +1269,7 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             Mode.SHAPE, Mode.TEXT -> { curX = x; curY = y }
-            Mode.MOVE_SEL -> { selDx = x - startX; selDy = y - startY; notifySelection() }
+            Mode.MOVE_SEL -> { selDx = x - startX; selDy = y - startY; notifySelection(); listener?.onSelectionDrag(vx, vy) }
             Mode.SCALE_SEL -> selection?.let { sel ->
                 val b = sel.bounds
                 val w0 = max(b.width(), 1f); val h0 = max(b.height(), 1f)
@@ -1180,7 +1393,11 @@ class InkCanvasView(context: Context) : View(context) {
                     listener?.onTextRequest(l, t, null, (max(startX, curX) - l).coerceIn(60f, PAGE_WIDTH - l))
                 }
             }
-            Mode.MOVE_SEL, Mode.SCALE_SEL -> applySelectionTransform()
+            Mode.MOVE_SEL -> {
+                val i = e.findPointerIndex(activePointer).coerceAtLeast(0)
+                if (listener?.onSelectionDrop(e.getX(i), e.getY(i)) == true) { selDx = 0f; selDy = 0f; notifySelection() } else applySelectionTransform()
+            }
+            Mode.SCALE_SEL -> applySelectionTransform()
             else -> Unit
         }
         mode = Mode.IDLE
@@ -1189,6 +1406,7 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun cancelInput() {
+        if (mode == Mode.MOVE_SEL) listener?.onSelectionDragCancel()
         handler.removeCallbacks(holdRunnable)
         pts.clear(); snapped = emptyList(); lassoPts.clear()
         eraseStrokes = null; eraseTexts = null
@@ -1323,6 +1541,7 @@ class InkCanvasView(context: Context) : View(context) {
             return
         }
         if (lassoPts.size < 6) return
+        loopArea = RectF(l0.coerceAtLeast(0f), t0.coerceAtLeast(0f), r0.coerceAtMost(PAGE_WIDTH), b0.coerceAtMost(page.height))
         val poly = lassoPts.toFloatArray()
         val strokes = page.strokes.filter { Geometry.strokeInPolygon(it, poly) }
         // a text box counts when the loop takes in where it starts, its first line or its middle
@@ -1435,6 +1654,26 @@ class InkCanvasView(context: Context) : View(context) {
             page.audios.filter { it.id in sel.audioIds },
         ).takeIf { !it.isEmpty }
     }
+
+    /** Whether the circled part of an imported page can be taken as a picture (its print isn't an item). */
+    val canTakePicture: Boolean get() = selection != null && page.background != null && (loopArea?.let { it.width() > 10f && it.height() > 10f } == true)
+
+    /** On an imported page a drag or copy means the question itself, unless only a placed item was picked. */
+    val takesPicture: Boolean get() = canTakePicture && selection!!.let { it.ids.isEmpty() || it.strokeIds.isNotEmpty() }
+
+    /** The circled part of the page as a picture, and where it was. */
+    fun areaPicture(): Pair<Bitmap, RectF>? {
+        val a = (if (selection?.ids?.isEmpty() == true) selection?.bounds else loopArea)?.let { RectF(it) } ?: return null
+        return regionBitmap(a, 2000)?.let { it to a }
+    }
+
+    /** Where the pen took hold of the selection, on the page. */
+    val grabX: Float get() = startX
+    val grabY: Float get() = startY
+    val selectedCount: Int get() = selection?.ids?.size ?: 0
+
+    /** Where (x, y) in view px is on the active page. */
+    fun viewToPage(x: Float, y: Float) = android.graphics.PointF(toPageX(x), toPageY(y))
 
     /** Items pasted onto a page arrive here to be selected once that page is shown. */
     var pendingSelect: Set<String>? = null

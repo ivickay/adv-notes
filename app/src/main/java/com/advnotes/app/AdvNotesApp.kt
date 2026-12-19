@@ -26,6 +26,10 @@ class AdvNotesApp : Application(), Configuration.Provider {
     /** Client for the AI provider chosen in Settings (a no-op client while AI is off). */
     fun ai(): com.advnotes.app.ai.AiClient =
         com.advnotes.app.ai.AiClients.forProvider(settings.state.value.provider, settings, chatGpt, claudeCode, local)
+    /** The tool in hand: one for all open notebooks, so it stays the same across tabs and panes. */
+    var sharedTool: kotlinx.coroutines.flow.MutableStateFlow<com.advnotes.app.ink.ToolState>? = null
+    /** Open notebook tabs and the split view. */
+    val workspace by lazy { com.advnotes.app.editor.Workspace(this) }
     val importer by lazy { com.advnotes.app.importer.Importer(this, repo) }
 
     override fun onCreate() {

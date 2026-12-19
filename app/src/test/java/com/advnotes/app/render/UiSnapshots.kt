@@ -52,6 +52,122 @@ class UiSnapshots {
 
     @org.junit.Before fun fakeKeystore() {
         com.advnotes.app.data.SettingsStore.secretsOverride = { it.getSharedPreferences("test-secrets", 0) }
+        // Most tests here work on one page at a time with nothing floating over it.
+        AdvNotesApp.instance.settings.update { it.copy(pageNav = "ARROWS", showMyTools = false) }
+    }
+
+    private fun finger(v: InkCanvasView, pts: List<Pair<Float, Float>>) {
+        rule.runOnUiThread {
+            fun e(a: Int, p: Pair<Float, Float>): MotionEvent {
+                val now = SystemClock.uptimeMillis(); if (a == MotionEvent.ACTION_DOWN) downTime = now
+                return MotionEvent.obtain(downTime, now, a, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }),
+                    arrayOf(MotionEvent.PointerCoords().apply { x = p.first; y = p.second; pressure = 1f; size = 0.1f }), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            }
+            v.dispatchTouchEvent(e(MotionEvent.ACTION_DOWN, pts[0]))
+            for (p in pts.drop(1)) { ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(e(MotionEvent.ACTION_MOVE, p)) }
+            // Rest before lifting, so it is a drag and not a fling.
+            repeat(12) { ShadowLooper.idleMainLooper(20, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(e(MotionEvent.ACTION_MOVE, pts.last())) }
+            v.dispatchTouchEvent(e(MotionEvent.ACTION_UP, pts.last()))
+        }
+        settle()
+    }
+    private fun line(x0: Float, y0: Float, x1: Float, y1: Float) = (0..30).map { i -> val t = i / 30f; (x0 + (x1 - x0) * t) to (y0 + (y1 - y0) * t) }
+
+    /** All pages in one long column: scrolling changes page, the pen writes on the page under it, pulling past the end adds one. */
+    @Test fun continuousScrolling() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, fingerMode = com.advnotes.app.data.FingerMode.NAVIGATE) }
+        val nbId = runBlocking { app.repo.save(Notebook(title = "Long", paper = PaperStyle.GRID, pages = List(3) { com.advnotes.app.model.Page() })) }.id
+        rule.waitForIdle(); rule.onNodeWithText("Long").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        assertEquals(0, v.activeIndex)
+        // Scroll until the gap between pages 1 and 2 is on screen, then write just below it.
+        val h = v.height.toFloat()
+        val gap = v.pageToViewY(v.page.height)
+        finger(v, line(400f, h * 0.8f, 400f, h * 0.8f - (gap - h * 0.5f)))
+        snap("120_between_pages")
+        val y2 = rule.runOnUiThread { v.pageToViewY(v.page.height * (1 - v.activeIndex)) } + 60f
+        pen(v, wave(300f, y2 + 40f, 500f, 10f, 12f), { 0.6f }); settle()
+        var saved = runBlocking { app.repo.load(nbId) }!!
+        assertEquals("written on page 2 only", listOf(0, 1, 0), saved.pages.map { it.strokes.size })
+        assertTrue("near its top: ${saved.pages[1].strokes[0].y(0)}", saved.pages[1].strokes[0].y(0) in 0f..250f)
+        assertEquals(1, v.activeIndex)
+        // To the end, then pull up past it.
+        repeat(4) { finger(v, line(400f, h * 0.9f, 400f, h * 0.1f)) }
+        assertTrue(v.activeIndex == 2 || saved.pages.size == 3)
+        repeat(2) { finger(v, line(400f, h * 0.9f, 400f, h * 0.05f)) }
+        saved = runBlocking { app.repo.load(nbId) }!!
+        assertTrue("pulling up adds a page: ${saved.pages.size}", saved.pages.size >= 4)
+        snap("121_added_page")
+    }
+
+    /** Two notebooks open as tabs, one dropped beside the other, and a question carried from the PDF side to the notes side. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tabsSplitAndDrag() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true) }
+        val paperId = com.advnotes.app.model.newId()
+        app.repo.assetFile(paperId, "p.png").apply { parentFile?.mkdirs() }.outputStream().use { sampleImage().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val notesId = runBlocking {
+            app.repo.save(Notebook(id = paperId, title = "Past paper", pages = listOf(com.advnotes.app.model.Page(background = com.advnotes.app.model.PageBackground("p.png")))))
+            app.repo.save(Notebook(title = "Attempt", paper = PaperStyle.GRID)).id
+        }
+        rule.waitForIdle(); rule.onNodeWithText("Past paper").performClick(); settle()
+        assertTrue("one notebook needs no tabs", rule.onAllNodesWithContentDescription("Tab: Past paper").fetchSemanticsNodes().isEmpty())
+        rule.runOnUiThread { app.workspace.open(notesId) }; settle()
+        snap("122_tabs")
+        // Pull the paper's tab down to the right half.
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Tab: Past paper")).performTouchInput {
+            down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(200f, 90f)) }; up()
+        }
+        settle()
+        assertEquals(notesId, app.workspace.first); assertEquals(paperId, app.workspace.second); assertTrue(!app.workspace.stacked)
+        waitForPictures()
+        snap("123_split")
+        val from = rule.runOnUiThread { app.workspace.panes[paperId]!!.canvases[0]!! }
+        val to = rule.runOnUiThread { app.workspace.panes[notesId]!!.canvases[0]!! }
+        rule.onNodeWithContentDescriptionCompat("Lasso")
+        val cx = from.pageToViewX(400f); val cy = from.pageToViewY(300f)
+        pen(from, box(cx, cy, 120f, 80f), { 0.5f })
+        assertTrue("the print is selected", from.hasSelection() && from.canTakePicture)
+        // Carry it over the divider; the view keeps getting the pen's position outside its own bounds.
+        pen(from, line(cx, cy, cx - 1300f, cy + 60f), { 0.5f })
+        settle(); waitForPictures()
+        assertTrue("stays in the paper", from.page.images.isEmpty())
+        val im = to.page.images.single()
+        assertTrue("a picture of its own in the notes", app.repo.assetFile(notesId, im.asset).exists())
+        assertEquals("as large as it was", 240f / from.viewScale, im.w, 8f)
+        assertEquals("the notes have the toolbar now", notesId, app.workspace.focused)
+        snap("124_dropped")
+        rule.onNodeWithContentDescriptionCompat("Close split view"); settle()
+        assertEquals(null, app.workspace.second)
+    }
+
+    /** The gear hides tools and the strip keeps pens; both survive as settings. */
+    @Test fun customiseToolbar() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(showMyTools = true) }
+        runBlocking { app.repo.save(Notebook(title = "Mine")) }
+        rule.waitForIdle(); rule.onNodeWithText("Mine").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        rule.onAllNodesWithContentDescription("My tools: Pen 3.5")[1].performClick(); rule.waitForIdle()
+        assertEquals(0xFFD62828.toInt(), v.tool.penColor)
+        rule.onNodeWithContentDescriptionCompat("Add to My tools")
+        rule.onNodeWithText("Eraser").performClick(); rule.waitForIdle()
+        assertEquals(4, com.advnotes.app.editor.SavedTools.parse(app.settings.state.value.savedTools).size)
+        rule.onNodeWithContentDescriptionCompat("Customise tools")
+        snap("125_customise")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Show Line")).performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Move Pen")).performScrollTo().performTouchInput {
+            down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 12f)) }; up()
+        }
+        rule.waitForIdle()
+        val bar = com.advnotes.app.editor.ToolbarLayout.parse(app.settings.state.value.toolbarItems)
+        assertTrue("Line is hidden", !bar.single { it.item == com.advnotes.app.editor.BarItem.LINE }.shown)
+        assertTrue("Pen moved down", bar.indexOfFirst { it.item == com.advnotes.app.editor.BarItem.PEN } == 3)
+        rule.onNodeWithText("Done").performClick(); rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithContentDescription("Line").fetchSemanticsNodes().isEmpty())
+        snap("126_my_tools")
     }
 
     private fun snap(name: String) {
