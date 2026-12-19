@@ -26,7 +26,7 @@ data class Update(val version: String, val apkUrl: String, val size: Long, val n
 
 /** Looks for a newer GitHub release, downloads its APK and hands it to the system installer. */
 object Updater {
-    private const val LATEST = "https://api.github.com/repos/moondotgz/adv-notes/releases/latest"
+    private const val LATEST = "https://api.github.com/repos/ivickay/adv-notes/releases/latest"
 
     /** True when [remote] (e.g. "v1.3.0") is a higher dotted version than [local]. */
     fun isNewer(remote: String, local: String): Boolean {

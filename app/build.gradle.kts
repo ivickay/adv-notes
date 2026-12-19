@@ -13,7 +13,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.advnotes.app"
+        // Its own id, so it installs next to the original Adv Notes instead of replacing it.
+        applicationId = "com.advnotes.app.ailasso"
         minSdk = 26
         targetSdk = 35
         versionCode = 51

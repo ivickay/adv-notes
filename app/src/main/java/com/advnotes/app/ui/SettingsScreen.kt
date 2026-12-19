@@ -258,6 +258,14 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 key(s.provider) { ProviderConfig(s.provider) }
                 TestButton(s.provider)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                FieldLabel(tr("AI lasso instructions"), tr("Paste the instructions from your Claude Project here: subject, level, how solutions should be set out, how strictly to mark. The AI lasso follows them every time."))
+                // Kept locally while typing: writing settings on every key must not move the cursor.
+                var lassoText by remember { mutableStateOf(s.aiLassoInstructions) }
+                OutlinedTextField(
+                    lassoText, { v -> lassoText = v; app.settings.update { it.copy(aiLassoInstructions = v) } },
+                    label = { Text(tr("Your instructions")) }, minLines = 4, maxLines = 14, modifier = Modifier.fillMaxWidth(),
+                )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 AiToolsSection()
                 }
             }

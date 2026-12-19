@@ -10,6 +10,7 @@ import com.advnotes.app.AdvNotesApp
 import com.advnotes.app.ai.AiClients
 import com.advnotes.app.ai.MathSolver
 import com.advnotes.app.ai.SolveMode
+import com.advnotes.app.i18n.tr
 import com.advnotes.app.ink.ToolState
 import com.advnotes.app.model.MM
 import com.advnotes.app.model.Notebook
@@ -482,6 +483,83 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _ai.value = AiState.Error(e.message ?: e.toString())
             }
         }
+    }
+
+    /** AI lasso loops on their way ([note] null) or with a short message, by page. */
+    data class AiLassoState(val id: String, val pageId: String, val poly: FloatArray, val note: String? = null)
+
+    private val _aiLassos = MutableStateFlow<List<AiLassoState>>(emptyList())
+    val aiLassos: StateFlow<List<AiLassoState>> = _aiLassos
+
+    /**
+     * Circled with the AI lasso: asks the AI what to do and puts its answer straight on the page.
+     * Writing goes on meanwhile, so the answer is applied to the page as it is then; [penIdle]
+     * waits until no stroke is under way on it.
+     */
+    fun aiLasso(page: Page, poly: FloatArray, penIdle: suspend () -> Unit) {
+        val nb = _ui.value.notebook ?: return
+        val job = AiLassoState(com.advnotes.app.model.newId(), page.id, poly)
+        _aiLassos.update { it + job }
+        viewModelScope.launch {
+            var note: String? = null
+            try {
+                note = runAiLasso(nb, page, poly, penIdle)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                note = e.message?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: tr("The AI lasso didn't work. Circle it again.")
+                com.advnotes.app.ai.DevLog.add("ailasso", "failed: ${e.message}")
+            } finally {
+                _aiLassos.update { l -> l.filter { it.id != job.id } }
+            }
+            if (note != null) {
+                _aiLassos.update { it + job.copy(note = note) }
+                delay(4500)
+                _aiLassos.update { l -> l.filter { it.id != job.id } }
+            }
+        }
+    }
+
+    /** Returns a short message for the page when there is something to say, else null. */
+    private suspend fun runAiLasso(nb: Notebook, page: Page, poly: FloatArray, penIdle: suspend () -> Unit): String? {
+        val renderer = com.advnotes.app.ink.StrokeRenderer(1f)
+        val c = AiLasso.content(page, poly, renderer::textHeight) ?: return tr("Nothing was circled.")
+        val f = AiLasso.frame(c)
+        val verdict = AiLasso.ask(nb, page, c, f) ?: return tr("The AI's answer couldn't be read. Circle it again.")
+        if (verdict is AiLasso.Verdict.None) return tr("No question or working found here.")
+        val ids = c.strokes.map { it.id }.toSet()
+        fun latest() = _ui.value.notebook?.pages?.firstOrNull { it.id == page.id }
+        if (verdict is AiLasso.Verdict.Solve) {
+            while (true) {
+                val book = _ui.value.notebook ?: return null
+                val now = latest() ?: return null
+                val spot = withContext(kotlinx.coroutines.Dispatchers.Default) { AiLasso.place(book, now, c, verdict.text, !book.lockPages) }
+                penIdle()
+                // Something was written while the space was being chosen: choose again.
+                if (latest() !== now) continue
+                if (spot.nextPage) {
+                    _ui.update { s ->
+                        val b = s.notebook ?: return@update s
+                        val at = b.pages.indexOfFirst { it.id == page.id } + 1
+                        val added = blankLike(now).copy(height = spot.pageHeight, texts = listOf(spot.box))
+                        s.copy(notebook = b.copy(pages = b.pages.toMutableList().apply { add(at, added) }),
+                            pageIndex = if (s.pageIndex >= at) s.pageIndex + 1 else s.pageIndex)
+                    }
+                    scheduleSave(); refreshUndoFlags()
+                    return tr("No room here: the solution is on the next page.")
+                }
+                commit(now.copy(texts = now.texts + spot.box, height = spot.pageHeight))
+                return null
+            }
+        }
+        penIdle()
+        val now = latest() ?: return null
+        // The working was changed while the AI looked at it: a mark would be about the old version.
+        val left = now.strokes.count { it.id in ids }
+        if (left < ids.size) return tr("Your working changed. Circle it again to check it.")
+        val mark = if (verdict is AiLasso.Verdict.Mistake) AiLasso.redCircle(AiLasso.mistakeArea(verdict, c, f)) else AiLasso.greenTick(c)
+        commit(now.copy(strokes = now.strokes.filter { it.id !in c.oldMarks } + mark))
+        return null
     }
 
     fun cancelAi() { aiJob?.cancel(); _ai.value = AiState.Idle }

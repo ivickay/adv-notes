@@ -98,6 +98,8 @@ data class AppSettings(
     val mathCheck: Boolean = false,
     /** Let the AI read pages so handwriting can be searched. */
     val searchIndex: Boolean = false,
+    /** The student's own instructions for the AI lasso (how to solve and mark). */
+    val aiLassoInstructions: String = "",
 )
 
 /**
@@ -165,6 +167,7 @@ class SettingsStore(context: Context) {
         examReminders = prefs.getBoolean("examReminders", true),
         mathCheck = prefs.getBoolean("mathCheck", false),
         searchIndex = prefs.getBoolean("searchIndex", false),
+        aiLassoInstructions = prefs.getString("aiLassoInstructions", null) ?: "",
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -198,6 +201,7 @@ class SettingsStore(context: Context) {
             .putBoolean("examReminders", s.examReminders)
             .putBoolean("mathCheck", s.mathCheck)
             .putBoolean("searchIndex", s.searchIndex)
+            .putString("aiLassoInstructions", s.aiLassoInstructions)
             .apply()
         _state.value = s
     }

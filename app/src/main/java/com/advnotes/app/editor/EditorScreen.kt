@@ -185,6 +185,9 @@ fun EditorScreen(notebookId: String, onBack: () -> Unit, onSettings: () -> Unit,
     val ui by vm.ui.collectAsState()
     val tool by vm.tool.collectAsState()
     val settings by app.settings.state.collectAsState()
+    val aiLassos by vm.aiLassos.collectAsState()
+    // The AI lasso leaves the toolbar with the other AI features, so it can't stay selected.
+    LaunchedEffect(settings.aiEnabled, tool.tool) { if (!settings.aiEnabled && tool.tool == Tool.AI_LASSO) vm.setTool(tool.copy(tool = Tool.PEN)) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -469,7 +472,7 @@ fun EditorScreen(notebookId: String, onBack: () -> Unit, onSettings: () -> Unit,
                 tool, onChange = vm::setTool, dock = dock, grip = grip,
                 canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = vm::undo, onRedo = vm::redo,
                 onImage = { imageLauncher.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                onRecord = { audioSheet = true },
+                onRecord = { audioSheet = true }, aiLasso = settings.aiEnabled,
             )
         }
         val panelGrip: @Composable () -> Unit = {
@@ -533,6 +536,8 @@ fun EditorScreen(notebookId: String, onBack: () -> Unit, onSettings: () -> Unit,
                                             Toast.makeText(c, tr("Pen detected – fingers now scroll and zoom"), Toast.LENGTH_SHORT).show()
                                         }
                                     }
+                                    override fun onAiLasso(page: Page, poly: FloatArray) =
+                                        vm.aiLasso(page, poly) { while (canvases.any { it?.inputActive == true }) kotlinx.coroutines.delay(40) }
                                     override fun onLinkTap(link: com.advnotes.app.model.PageLink) = goToPage(link.notebookId, link.pageId)
                                     override fun onSwipePage(dir: Int) {
                                         lastSwipe = dir
@@ -564,6 +569,7 @@ fun EditorScreen(notebookId: String, onBack: () -> Unit, onSettings: () -> Unit,
                                 v.paperColor = nb.paperColor
                                 v.page = slotPage
                                 v.mathMarks = if (settings.mathCheck && settings.aiEnabled && mathVerdicts.isNotEmpty()) MathCheck.marks(slotPage, mathVerdicts) else emptyList()
+                                v.aiLoops = aiLassos.filter { it.pageId == slotPage.id }.map { InkCanvasView.AiLoop(it.poly, it.note) }
                                 if (pageChanged) {
                                     v.tag = slotPage.id; v.clearSelection()
                                     if (nav == "VERTICAL" && lastSwipe < 0) v.scrollToBottom() else v.scrollToTop()
@@ -917,6 +923,8 @@ private fun ToolBar(
     onRedo: () -> Unit,
     onImage: () -> Unit,
     onRecord: () -> Unit,
+    /** Shows the AI lasso (hidden while AI features are off). */
+    aiLasso: Boolean,
 ) {
     val vertical = dock == Dock.LEFT || dock == Dock.RIGHT
     // "tool" = options popped out from the selected tool's icon, "tune" = from the options button
@@ -927,7 +935,7 @@ private fun ToolBar(
         IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, tr("Redo")) }
         if (vertical) HorizontalDivider(Modifier.width(32.dp).padding(vertical = 6.dp))
         else VerticalDivider(Modifier.height(32.dp).padding(horizontal = 6.dp))
-        fun pick(t: Tool) { if (tool.tool == t) { if (t != Tool.LASSO) optionsAt = "tool" } else { optionsAt = null; onChange(tool.copy(tool = t)) } }
+        fun pick(t: Tool) { if (tool.tool == t) { if (t != Tool.LASSO && t != Tool.AI_LASSO) optionsAt = "tool" } else { optionsAt = null; onChange(tool.copy(tool = t)) } }
         @Composable fun T(icon: ImageVector, label: String, t: Tool) = Box {
             ToolButton(icon, label, tool.tool == t) { pick(t) }
             if (tool.tool == t) ToolOptionsPopup(optionsAt == "tool", tool, onChange) { optionsAt = null }
@@ -936,6 +944,7 @@ private fun ToolBar(
         T(Icons.Default.BorderColor, tr("Highlighter"), Tool.HIGHLIGHTER)
         T(Icons.Default.AutoFixNormal, tr("Eraser"), Tool.ERASER)
         T(Icons.Default.Gesture, tr("Lasso"), Tool.LASSO)
+        if (aiLasso) T(Icons.Default.AutoAwesome, tr("AI lasso"), Tool.AI_LASSO)
         T(Icons.Default.HorizontalRule, tr("Line"), Tool.LINE)
         T(Icons.Default.Category, tr("Shapes"), Tool.SHAPE)
         T(Icons.Default.TextFields, tr("Text"), Tool.TEXT)
@@ -957,13 +966,18 @@ private fun ToolBar(
                 FilterChip(m == tool.eraserMode, { onChange(tool.copy(eraserMode = m)) },
                     label = { Text(if (m == EraserMode.STROKE) tr("Whole stroke") else tr("Partial")) })
             }
+            Tool.AI_LASSO -> if (!vertical) Text(
+                tr("Circle a question to solve it, or your working to check it"),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
             Tool.LASSO -> if (!vertical) Text(
                 tr("Circle ink to select · then move, resize, recolour or solve with AI"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (tool.tool != Tool.LASSO) Box {
+        if (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO) Box {
             IconButton(onClick = { optionsAt = "tune" }) { Icon(Icons.Default.Tune, tr("Tool options")) }
             ToolOptionsPopup(optionsAt == "tune", tool, onChange) { optionsAt = null }
         }
@@ -1025,7 +1039,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
             Text(style = MaterialTheme.typography.titleSmall, text =
                 when (tool.tool) {
                     Tool.PEN -> "Pen"; Tool.HIGHLIGHTER -> "Highlighter"; Tool.ERASER -> "Eraser"
-                    Tool.LASSO -> "Lasso"; Tool.LINE -> "Line"; Tool.SHAPE -> "Shapes"; Tool.TEXT -> "Text"
+                    Tool.LASSO -> "Lasso"; Tool.AI_LASSO -> "AI lasso"; Tool.LINE -> "Line"; Tool.SHAPE -> "Shapes"; Tool.TEXT -> "Text"
                 }
             )
             Spacer(Modifier.height(8.dp))
@@ -1057,7 +1071,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                             }
                         }
                     }
-                    Tool.LASSO -> Unit
+                    Tool.LASSO, Tool.AI_LASSO -> Unit
                 }
                 if (tool.tool == Tool.SHAPE) {
                     Text(tr("Shape"), style = MaterialTheme.typography.labelLarge)

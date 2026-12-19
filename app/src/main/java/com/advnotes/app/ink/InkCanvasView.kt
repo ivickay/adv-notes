@@ -31,8 +31,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-enum class Tool { PEN, HIGHLIGHTER, ERASER, LASSO, LINE, SHAPE, TEXT }
+enum class Tool { PEN, HIGHLIGHTER, ERASER, LASSO, LINE, SHAPE, TEXT, AI_LASSO }
 enum class EraserMode { STROKE, PARTIAL }
+
+/** Outline of the AI lasso, so it reads as a different tool from the selecting lasso. */
+const val AI_COLOR = 0xFF7048E8.toInt()
 
 @kotlinx.serialization.Serializable
 data class ToolState(
@@ -79,6 +82,50 @@ class InkCanvasView(context: Context) : View(context) {
         fun onTouchStart() {}
         /** A link chip was tapped. */
         fun onLinkTap(link: com.advnotes.app.model.PageLink) {}
+        /** The AI lasso closed a loop on [page]: [poly] is x, y pairs in page units. */
+        fun onAiLasso(page: Page, poly: FloatArray) {}
+    }
+
+    /** A loop the AI is working on ([note] null) or a short message about it, in page units. Not part of the page. */
+    class AiLoop(val poly: FloatArray, val note: String? = null)
+    var aiLoops: List<AiLoop> = emptyList()
+        set(value) { if (field != value) { field = value; invalidate() } }
+    private val aiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+    private val aiNotePaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * density } }
+
+    /** Whether the pen or a finger is in the middle of something that a page change would disturb. */
+    val inputActive: Boolean get() = mode != Mode.IDLE && mode != Mode.NAVIGATE
+
+    private fun loopPath(poly: FloatArray) = Path().apply {
+        moveTo(toViewX(poly[0]), toViewY(poly[1]))
+        for (i in 2 until poly.size step 2) lineTo(toViewX(poly[i]), toViewY(poly[i + 1]))
+        close()
+    }
+
+    private fun drawAiLoops(canvas: Canvas) {
+        if (aiLoops.isEmpty()) return
+        val phase = (android.os.SystemClock.uptimeMillis() % 1200) / 1200f
+        for (l in aiLoops) {
+            val working = l.note == null
+            aiPaint.color = if (working) AI_COLOR else 0xFF868E96.toInt()
+            aiPaint.strokeWidth = 2.5f * density
+            aiPaint.alpha = if (working) 255 else 140
+            // Dashes run round the loop while the AI works.
+            aiPaint.pathEffect = DashPathEffect(floatArrayOf(12f * density, 8f * density), if (working) -phase * 20f * density else 0f)
+            canvas.drawPath(loopPath(l.poly), aiPaint)
+            l.note?.let { n ->
+                var left = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
+                for (i in l.poly.indices step 2) { left = min(left, toViewX(l.poly[i])); bottom = max(bottom, toViewY(l.poly[i + 1])) }
+                aiNotePaint.color = if (paperColor.dark) 0xFFCED4DA.toInt() else 0xFF495057.toInt()
+                val room = width - 16f * density
+                var t = n
+                while (t.length > 4 && aiNotePaint.measureText(t) > room) t = t.dropLast(2)
+                if (t != n) t = t.trimEnd() + "…"
+                canvas.drawText(t, left.coerceIn(8f * density, max(8f * density, width - 8f * density - aiNotePaint.measureText(t))),
+                    (bottom + 20f * density).coerceIn(20f * density, max(20f * density, height - 8f * density)), aiNotePaint)
+            }
+        }
+        if (aiLoops.any { it.note == null }) postInvalidateDelayed(50)
     }
 
     /** 0 = no page swiping, 1 = horizontal, 2 = vertical. */
@@ -618,10 +665,14 @@ class InkCanvasView(context: Context) : View(context) {
             p.moveTo(toViewX(lassoPts[0]), toViewY(lassoPts[1]))
             var i = 2
             while (i < lassoPts.size) { p.lineTo(toViewX(lassoPts[i]), toViewY(lassoPts[i + 1])); i += 2 }
+            val ai = effTool == Tool.AI_LASSO
+            lassoPaint.color = if (ai) AI_COLOR else 0xFF3B6CFF.toInt()
+            lassoFill.color = if (ai) 0x147048E8 else 0x143B6CFF
             canvas.drawPath(p, lassoPaint)
             p.close()
             canvas.drawPath(p, lassoFill)
         }
+        drawAiLoops(canvas)
         selection?.let { sel ->
             val r = selViewRect(sel)
             canvas.drawRect(r, selPaint)
@@ -941,7 +992,7 @@ class InkCanvasView(context: Context) : View(context) {
                 lastEX = x; lastEY = y
                 eraseAt(x, y)
             }
-            Tool.LASSO -> {
+            Tool.LASSO, Tool.AI_LASSO -> {
                 mode = Mode.LASSO
                 lassoPts.clear(); lassoPts += x; lassoPts += y
             }
@@ -1100,7 +1151,7 @@ class InkCanvasView(context: Context) : View(context) {
                 eraseStrokes = null; eraseTexts = null
             }
             Mode.LASSO -> {
-                finishLasso()
+                if (effTool == Tool.AI_LASSO) finishAiLasso() else finishLasso()
                 lassoPts.clear()
             }
             Mode.SHAPE -> {
@@ -1244,6 +1295,14 @@ class InkCanvasView(context: Context) : View(context) {
     // ------------------------------------------------------------------------------------
     // Selection
     // ------------------------------------------------------------------------------------
+
+    private fun finishAiLasso() {
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (i in lassoPts.indices step 2) { l = min(l, lassoPts[i]); r = max(r, lassoPts[i]); t = min(t, lassoPts[i + 1]); b = max(b, lassoPts[i + 1]) }
+        // A tap or a tiny slip is not a loop; don't send it anywhere.
+        if (lassoPts.size < 6 || max(r - l, b - t) * scale < 14 * density) return
+        listener?.onAiLasso(page, lassoPts.toFloatArray())
+    }
 
     private fun finishLasso() {
         // A tap (no real loop drawn) selects the text box or picture under the pen — big boxes are hard to circle.

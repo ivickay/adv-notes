@@ -589,6 +589,87 @@ class UiSnapshots {
         assert(kotlin.math.abs(cropped.x - 350f) < 12f && kotlin.math.abs(cropped.w - 450f) < 12f) { "box $cropped" }
     }
 
+    /** Circle with the AI lasso → the answer lands on the page: red circle, then (re-circled) green tick, then a solution. */
+    @Test fun aiLasso() {
+        val app = AdvNotesApp.instance
+        fun line(vararg xy: Float) = com.advnotes.app.model.Stroke(color = 0xFF1A1A1A.toInt(), width = 4f, pressure = false,
+            pts = FloatArray(xy.size / 2 * 3) { i -> if (i % 3 == 2) 1f else xy[i / 3 * 2 + i % 3] })
+        // "x + 3 = 7" and underneath "x = 10", in straight pen strokes.
+        fun x(l: Float, t: Float) = listOf(line(l, t, l + 24f, t + 34f), line(l + 24f, t, l, t + 34f))
+        fun eq(l: Float, t: Float) = listOf(line(l, t + 12f, l + 26f, t + 12f), line(l, t + 24f, l + 26f, t + 24f))
+        val ink = x(200f, 300f) + listOf(line(245f, 317f, 271f, 317f), line(258f, 304f, 258f, 330f),
+            line(290f, 300f, 312f, 300f, 300f, 315f, 313f, 326f, 290f, 334f)) + eq(335f, 300f) + listOf(line(385f, 300f, 410f, 300f, 392f, 334f)) +
+            x(200f, 370f) + eq(335f, 370f) + listOf(line(385f, 370f, 385f, 404f), line(402f, 370f, 422f, 370f, 422f, 404f, 402f, 404f, 402f, 370f))
+        val nbId = runBlocking { app.repo.save(Notebook(title = "Circle me", paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(strokes = ink)))) }.id
+        val replies = listOf("I get x = 4.\nACTION: MISTAKE lines=2 x=530-650", "ACTION: TICK", "ACTION: SOLVE\nx + 3 = 7\nx = 7 − 3\nx = 4")
+        val bodies = java.util.Collections.synchronizedList(ArrayList<String>())
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val c = runCatching { server.accept() }.getOrNull() ?: break
+                c.use {
+                    val inp = c.getInputStream()
+                    fun readLine(): String { val sb = StringBuilder(); while (true) { val b = inp.read(); if (b < 0 || b == 10) break; if (b != 13) sb.append(b.toChar()) }; return sb.toString() }
+                    var len = 0
+                    while (true) { val l = readLine(); if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) len = l.substringAfter(':').trim().toInt() }
+                    bodies += String(inp.readNBytes(len))
+                    val text = kotlinx.serialization.json.JsonPrimitive(replies[(bodies.size - 1).coerceAtMost(2)]).toString()
+                    val out = listOf("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
+                        """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":$text}}""",
+                        """{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""").joinToString("") { "data: $it\n\n" }.toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush() }
+                }
+            }
+        }
+        val provider = com.advnotes.app.data.ProviderType.CUSTOM_ANTHROPIC
+        val before = app.settings.state.value
+        try {
+            app.settings.setBaseUrl(provider, "http://127.0.0.1:${server.localPort}/")
+            app.settings.setModel(provider, "claude-test")
+            app.settings.update { it.copy(provider = provider, aiEnabled = true, pythonTool = false, aiLassoInstructions = "Edexcel A-level Maths") }
+            rule.waitForIdle()
+            rule.onNodeWithText("Circle me").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithContentDescriptionCompat("AI lasso")
+            val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+            fun circle() {
+                val a = v.pageToViewX(310f) to v.pageToViewY(352f)
+                pen(v, loop(a.first, a.second, v.pageToViewX(490f) - a.first, v.pageToViewY(462f) - a.second), { 0.5f })
+            }
+            fun waitFor(what: String, done: () -> Boolean) {
+                repeat(100) { if (rule.runOnUiThread { done() }) return; Thread.sleep(100); ShadowLooper.idleMainLooper(60, TimeUnit.MILLISECONDS); rule.waitForIdle() }
+                throw AssertionError("$what never came; loops=${v.aiLoops.map { it.note }} requests=${bodies.size}")
+            }
+            fun marks() = v.page.strokes.filter { com.advnotes.app.editor.AiLasso.isMark(it) }
+
+            circle()
+            assertTrue("nothing to tap: no selection, no sheet", !v.hasSelection())
+            waitFor("the red circle") { marks().size == 1 }
+            assertEquals(com.advnotes.app.editor.AiLasso.RED, marks()[0].color)
+            assertTrue("no words with a mistake", v.page.texts.isEmpty())
+            val r = com.advnotes.app.ink.Geometry.bounds(marks()[0])
+            assertTrue("round the 10, not the x: $r", r.left > 226f && r.contains(402f, 387f) && r.top > 334f)
+            assertTrue(bodies[0].contains("Edexcel A-level Maths") && bodies[0].contains("image/png"))
+            snap("110_ai_lasso_mistake")
+
+            circle()
+            waitFor("the green tick") { marks().singleOrNull()?.color == com.advnotes.app.editor.AiLasso.GREEN }
+            snap("111_ai_lasso_tick")
+
+            circle()
+            waitFor("the solution") { v.page.texts.size == 1 }
+            assertTrue("under the question", v.page.texts[0].y > 404f)
+            snap("112_ai_lasso_solution")
+            rule.onNodeWithContentDescriptionCompat("Undo")
+            waitFor("undo") { v.page.texts.isEmpty() }
+            settle()
+            assertEquals(ink.size + 1, runBlocking { app.repo.load(nbId) }!!.pages[0].strokes.size)
+        } finally {
+            server.close()
+            app.settings.update { before }
+        }
+    }
+
     /** Lasso → Move to page sends ink to another page; Copy + Paste puts a copy back in the same place. */
     @Test fun moveAndPasteBetweenPages() {
         val app = AdvNotesApp.instance
