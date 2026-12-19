@@ -530,10 +530,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val ids = c.strokes.map { it.id }.toSet()
         fun latest() = _ui.value.notebook?.pages?.firstOrNull { it.id == page.id }
         if (verdict is AiLasso.Verdict.Solve) {
+            val (_, w) = AiLasso.span(c)
+            val io = kotlinx.coroutines.Dispatchers.IO
+            // Drawn as handwriting; if that fails, the answer still arrives as plain text.
+            val sheet = try { SolutionRenderer.draw(verdict.text, w.toInt(), nb.paperColor.dark && page.background == null) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { com.advnotes.app.ai.DevLog.add("ailasso", "couldn't draw the solution: ${e.message}"); null }
+            val asset = "img-" + com.advnotes.app.model.newId() + ".png"
+            if (sheet != null) withContext(io) { a.repo.assetFile(nb.id, asset).apply { parentFile?.mkdirs() }.writeBytes(sheet.png) }
+            val plain = if (sheet != null) null else TextBox(x = 0f, y = 0f, width = w, size = 22f, color = _tool.value.penColor,
+                text = android.text.Html.fromHtml(verdict.text, android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim())
+            val height = sheet?.height ?: renderer.textHeight(plain!!)
+            fun Page.withSolution(at: AiLasso.Placement) = if (plain != null) copy(texts = texts + plain.copy(x = at.x, y = at.y), height = at.pageHeight)
+                else copy(height = at.pageHeight, images = images + com.advnotes.app.model.ImageBox(
+                    id = AiLasso.SOLUTION_PREFIX + com.advnotes.app.model.newId(), asset = asset, x = at.x, y = at.y, w = w, h = height))
             while (true) {
                 val book = _ui.value.notebook ?: return null
                 val now = latest() ?: return null
-                val spot = withContext(kotlinx.coroutines.Dispatchers.Default) { AiLasso.place(book, now, c, verdict.text, !book.lockPages) }
+                val spot = withContext(io) { AiLasso.place(book, now, c, height, !book.lockPages) }
                 penIdle()
                 // Something was written while the space was being chosen: choose again.
                 if (latest() !== now) continue
@@ -541,14 +555,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { s ->
                         val b = s.notebook ?: return@update s
                         val at = b.pages.indexOfFirst { it.id == page.id } + 1
-                        val added = blankLike(now).copy(height = spot.pageHeight, texts = listOf(spot.box))
-                        s.copy(notebook = b.copy(pages = b.pages.toMutableList().apply { add(at, added) }),
+                        s.copy(notebook = b.copy(pages = b.pages.toMutableList().apply { add(at, blankLike(now).withSolution(spot)) }),
                             pageIndex = if (s.pageIndex >= at) s.pageIndex + 1 else s.pageIndex)
                     }
                     scheduleSave(); refreshUndoFlags()
                     return tr("No room here: the solution is on the next page.")
                 }
-                commit(now.copy(texts = now.texts + spot.box, height = spot.pageHeight))
+                commit(now.withSolution(spot))
                 return null
             }
         }

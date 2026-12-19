@@ -601,7 +601,7 @@ class UiSnapshots {
             line(290f, 300f, 312f, 300f, 300f, 315f, 313f, 326f, 290f, 334f)) + eq(335f, 300f) + listOf(line(385f, 300f, 410f, 300f, 392f, 334f)) +
             x(200f, 370f) + eq(335f, 370f) + listOf(line(385f, 370f, 385f, 404f), line(402f, 370f, 422f, 370f, 422f, 404f, 402f, 404f, 402f, 370f))
         val nbId = runBlocking { app.repo.save(Notebook(title = "Circle me", paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(strokes = ink)))) }.id
-        val replies = listOf("I get x = 4.\nACTION: MISTAKE lines=2 x=530-650", "ACTION: TICK", "ACTION: SOLVE\nx + 3 = 7\nx = 7 − 3\nx = 4")
+        val replies = listOf("I get x = 4.\nACTION: MISTAKE lines=2 x=530-650", "ACTION: TICK", "ACTION: SOLVE\n<p>x = 7 − 3 = <span class=\"b\">4</span></p>", "ACTION: SOLVE\n<p>x = 4</p>")
         val bodies = java.util.Collections.synchronizedList(ArrayList<String>())
         val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
         kotlin.concurrent.thread(isDaemon = true) {
@@ -613,7 +613,7 @@ class UiSnapshots {
                     var len = 0
                     while (true) { val l = readLine(); if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) len = l.substringAfter(':').trim().toInt() }
                     bodies += String(inp.readNBytes(len))
-                    val text = kotlinx.serialization.json.JsonPrimitive(replies[(bodies.size - 1).coerceAtMost(2)]).toString()
+                    val text = kotlinx.serialization.json.JsonPrimitive(replies[(bodies.size - 1).coerceAtMost(3)]).toString()
                     val out = listOf("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
                         """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":$text}}""",
                         """{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""").joinToString("") { "data: $it\n\n" }.toByteArray()
@@ -623,6 +623,12 @@ class UiSnapshots {
         }
         val provider = com.advnotes.app.data.ProviderType.CUSTOM_ANTHROPIC
         val before = app.settings.state.value
+        val drawn = ArrayList<String>()
+        com.advnotes.app.editor.SolutionRenderer.override = { html, w ->
+            drawn += html
+            val bmp = Bitmap.createBitmap(w, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0x332F9E44) }
+            com.advnotes.app.editor.SolutionRenderer.Sheet(java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), 200f)
+        }
         try {
             app.settings.setBaseUrl(provider, "http://127.0.0.1:${server.localPort}/")
             app.settings.setModel(provider, "claude-test")
@@ -657,15 +663,24 @@ class UiSnapshots {
             snap("111_ai_lasso_tick")
 
             circle()
-            waitFor("the solution") { v.page.texts.size == 1 }
-            assertTrue("under the question", v.page.texts[0].y > 404f)
+            waitFor("the solution") { v.page.images.size == 1 }
+            assertTrue("drawn from the AI's page", drawn.single().contains("class=\"b\""))
+            assertTrue("under the question", v.page.images[0].y > 404f && v.page.texts.isEmpty())
+            waitForPictures()
             snap("112_ai_lasso_solution")
             rule.onNodeWithContentDescriptionCompat("Undo")
-            waitFor("undo") { v.page.texts.isEmpty() }
+            waitFor("undo") { v.page.images.isEmpty() }
+
+            // Drawing fails: the answer still arrives, as text without tags.
+            com.advnotes.app.editor.SolutionRenderer.override = { _, _ -> throw IllegalStateException("no WebView") }
+            circle()
+            waitFor("the plain solution") { v.page.texts.size == 1 }
+            assertEquals("x = 4", v.page.texts[0].text)
             settle()
             assertEquals(ink.size + 1, runBlocking { app.repo.load(nbId) }!!.pages[0].strokes.size)
         } finally {
             server.close()
+            com.advnotes.app.editor.SolutionRenderer.override = null
             app.settings.update { before }
         }
     }

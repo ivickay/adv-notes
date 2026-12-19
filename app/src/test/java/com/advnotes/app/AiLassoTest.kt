@@ -36,6 +36,7 @@ class AiLassoTest {
         assertEquals(Verdict.Tick, AiLasso.parse("ACTION: TICK"))
         assertEquals(Verdict.None, AiLasso.parse("ACTION: NOTHING"))
         assertEquals(Verdict.Solve("x + 3 = 7\nx = 4"), AiLasso.parse("ACTION: SOLVE\nx + 3 = 7\nx = 4\n"))
+        assertEquals(Verdict.Solve("<p>x = 4</p>"), AiLasso.parse("ACTION: SOLVE\n```html\n<p>x = 4</p>\n```"))
         assertEquals(Verdict.Mistake(2, 2, 120f, 240f), AiLasso.parse("ACTION: MISTAKE lines=2 x=120-240"))
         assertEquals(Verdict.Mistake(3, 4, 120f, 240f), AiLasso.parse("**ACTION: MISTAKE lines=3-4 x=120-240**"))
     }
@@ -88,24 +89,35 @@ class AiLassoTest {
     @Test fun solutionGoesUnderTheQuestion() {
         val nb = Notebook(title = "t", pages = listOf(page))
         val c = AiLasso.content(page, all, oneLine)!!
-        val s = AiLasso.place(nb, page, c, "x = 4", true)
-        assertTrue(s.box.y > c.region.bottom && s.box.y < c.region.bottom + 60f)
+        val s = AiLasso.place(nb, page, c, 300f, true)
+        assertTrue(s.y > c.region.bottom && s.y < c.region.bottom + 60f)
         assertFalse(s.nextPage)
     }
 
     @Test fun solutionNeverCoversWorkBelow() {
         val below = page.copy(strokes = page.strokes + ink("next", 100f, 230f, 600f, 40f))
         val c = AiLasso.content(below, all, oneLine)!!
-        val s = AiLasso.place(Notebook(title = "t", pages = listOf(below)), below, c, "x = 4\n".repeat(8), true)
-        assertTrue("starts below the next question: ${s.box.y}", s.box.y > 270f)
+        val s = AiLasso.place(Notebook(title = "t", pages = listOf(below)), below, c, 300f, true)
+        assertTrue("starts below the next question: ${s.y}", s.y > 270f)
     }
 
     @Test fun pageGrowsForALongSolution() {
         val low = Page(strokes = listOf(ink("q", 100f, 1330f)))
         val c = AiLasso.content(low, box(80f, 1310f, 160f, 1380f), oneLine)!!
-        val s = AiLasso.place(Notebook(title = "t", pages = listOf(low)), low, c, "x = 4\n".repeat(20), true)
+        val s = AiLasso.place(Notebook(title = "t", pages = listOf(low)), low, c, 600f, true)
         assertTrue(s.pageHeight > low.height)
         assertFalse(s.nextPage)
+    }
+
+    @Test fun solutionsAreWideEnoughToRead() {
+        val right = Page(strokes = listOf(ink("q", 900f, 300f)))
+        val (x, w) = AiLasso.span(AiLasso.content(right, box(880f, 280f, 960f, 360f), oneLine)!!)
+        assertTrue(w >= 759f && x + w <= 1000f)
+    }
+
+    @Test fun anEarlierSolutionIsNotSentAsWork() {
+        val p = Page(images = listOf(com.advnotes.app.model.ImageBox(id = AiLasso.SOLUTION_PREFIX + "1", asset = "a.png", x = 80f, y = 80f, w = 300f, h = 200f)))
+        assertNull(AiLasso.content(p, all, oneLine))
     }
 
     @Test fun freeSpace() {

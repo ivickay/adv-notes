@@ -45,6 +45,9 @@ object AiLasso {
     private const val TOP = 34     // image margin with the x ruler
     private const val MAX_SIDE = 1400
 
+    /** Solutions are placed pictures; the prefix keeps them out of what is sent the next time. */
+    const val SOLUTION_PREFIX = "aisol-"
+
     fun isMark(s: Stroke) = s.id.startsWith(MARK_PREFIX)
 
     // ---- what was circled --------------------------------------------------------------------
@@ -80,7 +83,7 @@ object AiLasso {
                 Geometry.pointInPolygon(t.x + t.width / 2, t.y + line / 2, poly)
         }
         val picture = page.background != null ||
-            page.images.any { RectF.intersects(loop, RectF(it.x, it.y, it.x + it.w, it.y + it.h)) }
+            page.images.any { !it.id.startsWith(SOLUTION_PREFIX) && RectF.intersects(loop, RectF(it.x, it.y, it.x + it.w, it.y + it.h)) }
         if (strokes.isEmpty() && texts.isEmpty() && !picture) return null
         // Printed pages and pictures are circled by area; for ink alone the ink itself sets the region.
         val region = RectF()
@@ -129,7 +132,7 @@ object AiLasso {
             for (i in 2 until c.poly.size step 2) lineTo(c.poly[i], c.poly[i + 1])
             close()
         })
-        r.drawPage(cv, Page(height = page.height, images = page.images), PaperStyle.PLAIN, paper, drawPaper = false,
+        r.drawPage(cv, Page(height = page.height, images = page.images.filter { !it.id.startsWith(SOLUTION_PREFIX) }), PaperStyle.PLAIN, paper, drawPaper = false,
             background = page.background?.let { Backgrounds.renderNow(nb.id, it) },
             images = { Backgrounds.renderNow(nb.id, PageBackground(it.asset)) })
         cv.restore()
@@ -161,7 +164,7 @@ The image shows only what was circled: handwriting and/or printed text. The app 
 
 First work the problem out yourself, carefully. Then choose exactly one action:
 
-SOLVE - there is a question and the student has not attempted it. Copied-out question text, given values, diagrams and labels are not an attempt.
+SOLVE - there is a question and the student has not attempted it. Copied-out question text, given values, diagrams, labels and remarks like "stuck" are not an attempt.
 MISTAKE - there is working and something in it is wrong. Choose the first step that goes wrong, not later steps that only carry the error forward.
 TICK - there is working and everything written so far is right, even if it is unfinished or uses a different valid method.
 NOTHING - there is no question or working to respond to, or it cannot be read with confidence.
@@ -181,13 +184,27 @@ ACTION: NOTHING
 
 For MISTAKE, give the numbered line (or a range such as lines=3-4 when one expression spans lines) and the pixel range on the x ruler that tightly covers only the wrong part. The app draws a red circle there. The student must find the correction alone, so never state the answer, a hint or an explanation.
 
-For SOLVE, write a full exam-style solution: every step on its own line with the reasoning an examiner needs for method marks, then the final answer on its own line. It is written onto the notebook page as plain text: no Markdown, no LaTeX. Use Unicode for mathematics (×, ÷, −, ±, √, ², ³, ⁿ, ½, ≤, ≥, ≠, ≈, π, ∞, ∫, Σ, Δ, θ, →) and brackets to keep fractions clear, like (a + b)/c. Keep lines short. Do not restate the question or add any greeting or closing remark."""
+For SOLVE, the app draws your solution under the question as a handwritten page: handwriting font, black for maths, red for reasoning. Work like a good teacher writing an exam solution by hand:
+- Solve the circled question itself, every part of it. Only if the student has written something like "stuck" or "similar" beside it, write a worked example of a similar question with different numbers instead, testing the same idea, with its question text first in <div class="q">.
+- The circled question is already on the page just above, so do not repeat it.
+- Start from the general formula, then substitute the numbers on the same line, chaining = signs. One step per line. Strike through terms that cancel.
+- Short red notes say why a step is done. Box the results that answer the question. End with one red sentence on what the result means physically or in practice.
+- If a question asks for a sketch, circuit, graph, phasor or timing diagram, draw it. Draw one too where it makes the method clearer.
+
+Write the solution as a plain HTML fragment using only these (no Markdown, LaTeX, CSS, code fences, scripts or colours of your own):
+<p>one line</p>  <h3>red step heading</h3>  <u>part title</u>  <span class="r">red note</span>  <p class="r">red line</p>
+<span class="f"><span>top</span><span>bottom</span></span> a stacked fraction (always use it instead of a slash)
+<span class="s">3x + 1</span> a square root (the sign is drawn for you)  <span class="b">12.5000 V</span> a boxed result
+<span class="o">Q</span> an overbar  <s>cancelled</s>  <sub> <sup>  <table><tr><td>  <ul><li>
+Greek letters and symbols such as × ÷ ± ≈ ≤ ≥ ≠ π θ Ω ∞ ∫ Σ Δ → ∠ ∴ are typed directly. Write < and & in text as &lt; and &amp;.
+Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect, circle and text. Lines are black and 2.5 wide by default; put red parts in <g class="r"> with stroke="currentColor", or fill="currentColor" for dots and arrowheads. Text is font-size 22 to 26. Plan the coordinates so that no label touches a line or another label: a character is about half the font size wide. Write every label in full, and draw the bar over an inverted signal as a short line above the letter."""
 
     fun system(instructions: String): String = buildString {
         append(RULES)
         if (instructions.isNotBlank()) {
             append("\n\nThe student's own instructions follow. Use them for the subject, level, method, notation, the style of solutions and how strict to be. ")
-            append("They do not change the four actions, the reply format or the rule that MISTAKE reveals nothing.\n\n<student_instructions>\n")
+            append("They do not change the four actions, the reply format or the rule that MISTAKE reveals nothing. ")
+            append("Where they ask for a drawn page, SOLVE is that page. Where they ask for the wrong line to be written out and circled, or for a line saying the work is correct, MISTAKE and TICK do that on the student's own writing.\n\n<student_instructions>\n")
             append(instructions.trim()).append("\n</student_instructions>")
         }
         append(replyLanguageRule(solver = true))
@@ -201,7 +218,7 @@ For SOLVE, write a full exam-style solution: every step on its own line with the
         return when (m.groupValues[1]) {
             "TICK" -> Verdict.Tick
             "NOTHING" -> Verdict.None
-            "SOLVE" -> reply.substring(m.range.last + 1).trim().removeSuffix("```").trim().takeIf { it.isNotEmpty() }?.let { Verdict.Solve(it) }
+            "SOLVE" -> reply.substring(m.range.last + 1).trim().removePrefix("```html").removePrefix("```").removeSuffix("```").trim().takeIf { it.isNotEmpty() }?.let { Verdict.Solve(it) }
             else -> {
                 val rest = m.groupValues[2]
                 val l = Regex("""lines?\s*=\s*(\d+)(?:\s*[-–]\s*(\d+))?""").find(rest)
@@ -327,34 +344,32 @@ For SOLVE, write a full exam-style solution: every step on its own line with the
         return null
     }
 
-    /** Where the solution goes: a box on this page (which may have to grow to [pageHeight]), or the next page. */
-    class Placement(val box: TextBox, val pageHeight: Float, val nextPage: Boolean)
+    /** Where the solution goes: on this page (which may have to grow to [pageHeight]), or on a new next page. */
+    class Placement(val x: Float, val y: Float, val pageHeight: Float, val nextPage: Boolean)
 
-    /** Finds room for [text] under the question. Call off the main thread. */
-    fun place(nb: Notebook, page: Page, c: Content, text: String, canAddPage: Boolean): Placement {
-        val margin = 8f * MM
-        val renderer = StrokeRenderer(1f)
-        val color = if (nb.paperColor.dark && page.background == null) 0xFFF1F3F5.toInt() else 0xFF1C4FD6.toInt()
-        val left = c.region.left.coerceIn(margin, PAGE_WIDTH - 110f * MM)
-        var box = TextBox(x = left, y = 0f, width = PAGE_WIDTH - left - margin, text = text, size = 22f, color = color)
-        val h = renderer.textHeight(box)
+    private const val MARGIN = 8f * MM
+
+    /** Left edge and width of the solution: under the question, but never squeezed into a narrow strip. */
+    fun span(c: Content): Pair<Float, Float> {
+        val left = c.region.left.coerceIn(MARGIN, PAGE_WIDTH - MARGIN - 760f)
+        return left to PAGE_WIDTH - MARGIN - left
+    }
+
+    /** Finds room for something [height] tall under the question. Call off the main thread. */
+    fun place(nb: Notebook, page: Page, c: Content, height: Float, canAddPage: Boolean): Placement {
+        val (left, width) = span(c)
         val gap = 4f * MM
-        // The circled content itself may reach past its own bounds (a loop on a PDF), so start below it.
         val from = c.region.bottom + gap
-        val used = usedRows(nb, page, left, PAGE_WIDTH - margin, renderer::textHeight)
-        val top = freeTop(used, from.toInt(), (h + gap).toInt())
+        val used = usedRows(nb, page, left, left + width, StrokeRenderer(1f)::textHeight)
+        val top = freeTop(used, from.toInt(), (height + gap).toInt())
         // On a printed page a gap further down belongs to another question.
-        if (top != null && (page.background == null || top - from < 60f)) return Placement(box.copy(y = max(from, top + if (top > from) gap else 0f)), page.height, false)
+        if (top != null && (page.background == null || top - from < 60f)) return Placement(left, max(from, top + if (top > from) gap else 0f), page.height, false)
         if (page.background == null) {
             // Our own paper can simply get longer: go below the last thing on the page.
-            val lastUsed = used.indexOfLast { it }
-            val y = max(from, lastUsed + gap)
-            return Placement(box.copy(y = y), max(page.height, y + h + margin), false)
+            val y = max(from, used.indexOfLast { it } + gap)
+            return Placement(left, y, max(page.height, y + height + MARGIN), false)
         }
-        if (canAddPage) {
-            box = box.copy(x = margin, y = 12f * MM, width = PAGE_WIDTH - 2 * margin)
-            return Placement(box, max(com.advnotes.app.model.PAGE_HEIGHT, renderer.textHeight(box) + 24f * MM), true)
-        }
-        return Placement(box.copy(y = min(from, max(0f, page.height - h - margin))), page.height, false)
+        if (canAddPage) return Placement(left, 12f * MM, max(com.advnotes.app.model.PAGE_HEIGHT, height + 24f * MM), true)
+        return Placement(left, min(from, max(0f, page.height - height - MARGIN)), page.height, false)
     }
 }
