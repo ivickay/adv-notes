@@ -57,6 +57,8 @@ jobs:
           ADVNOTES_KEY_ALIAS: ${{ secrets.ADVNOTES_KEY_ALIAS }}
           ADVNOTES_KEY_PASSWORD: ${{ secrets.ADVNOTES_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease
+      - name: Show which key signed the app
+        run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -iE "certificate (DN|SHA-256)"'
       - uses: actions/upload-artifact@v4
         with:
           name: adv-notes-apk
