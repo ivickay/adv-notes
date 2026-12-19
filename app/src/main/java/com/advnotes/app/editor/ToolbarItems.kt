@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -219,63 +222,101 @@ private fun SavedToolPicture(t: SavedTool) {
 
 private fun savedName(t: SavedTool): String = listOfNotNull(t.bar?.label, t.state?.let(::sizeLabel)?.ifEmpty { null }).joinToString(" ")
 
-/** The floating strip of saved tools: tap to pick up, hold to change or remove, + to add. */
+/**
+ * The small floating box of saved tools. Its first button folds it and, dragged, moves it along any edge of
+ * the page; it is only as long as what it holds. Tap a tool to pick it up, hold it to change or remove it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MyToolsStrip(
     saved: List<SavedTool>,
     tool: ToolState,
     aiOn: Boolean,
-    collapsed: Boolean,
-    maxHeight: androidx.compose.ui.unit.Dp,
+    folded: Boolean,
+    vertical: Boolean,
+    maxLength: androidx.compose.ui.unit.Dp,
     onTool: (ToolState) -> Unit,
     onAction: (BarItem) -> Unit,
-    onCollapse: (Boolean) -> Unit,
+    onFold: (Boolean) -> Unit,
+    /** Goes on the first button: dragging it moves the box. */
+    mover: Modifier,
 ) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
-        Column(Modifier.width(54.dp).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!collapsed) {
-                val scroll = rememberScrollState()
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
+        val scroll = rememberScrollState()
+        val head: @Composable () -> Unit = {
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).then(mover).combinedClickable(onClick = { onFold(!folded) })
+                    .semantics { contentDescription = if (folded) tr("Open My tools") else tr("Fold My tools away") },
+                contentAlignment = Alignment.Center,
+            ) { Icon(MyToolsIcon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        val entries: @Composable () -> Unit = {
+            saved.forEachIndexed { i, t ->
+                if (t.state?.tool == Tool.AI_LASSO && !aiOn) return@forEachIndexed
+                key(t.id) { SavedToolButton(t, i, saved.size, tool, onTool, onAction) }
+            }
+        }
+        val add: @Composable () -> Unit = { AddToMyTools(tool, aiOn) { IconButton(onClick = it, Modifier.size(38.dp)) { Icon(Icons.Default.Add, tr("Add to My tools"), Modifier.size(20.dp)) } } }
+        if (vertical) Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            head()
+            if (!folded) {
                 Box {
-                    Column(Modifier.heightIn(max = maxHeight).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
-                        saved.forEachIndexed { i, t ->
-                            if (t.state?.tool == Tool.AI_LASSO && !aiOn) return@forEachIndexed
-                            key(t.id) {
-                                var menu by remember { mutableStateOf(false) }
-                                val on = SavedTools.inUse(tool, t)
-                                Box(
-                                    Modifier.padding(2.dp).size(48.dp).clip(RoundedCornerShape(12.dp))
-                                        .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                        .border(if (on) 1.5.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                                        .combinedClickable(
-                                            onClick = { if (t.state != null) onTool(SavedTools.apply(tool, t.state)) else t.bar?.let(onAction) },
-                                            onLongClick = { menu = true },
-                                        )
-                                        .semantics { contentDescription = tr("My tools: {0}", savedName(t)) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    SavedToolPicture(t)
-                                    DropdownMenu(menu, { menu = false }) {
-                                        val st = t.state
-                                        if (st != null && st.tool == tool.tool && !on) DropdownMenuItem(
-                                            text = { Text(tr("Change to the colour and size in use now")) },
-                                            onClick = { menu = false; updateSaved { l -> l.map { if (it.id == t.id) it.copy(state = tool) else it } } })
-                                        if (i > 0) DropdownMenuItem(text = { Text(tr("Move up")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i - 1) } })
-                                        if (i < saved.size - 1) DropdownMenuItem(text = { Text(tr("Move down")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i + 1) } })
-                                        DropdownMenuItem(text = { Text(tr("Remove")) }, leadingIcon = { Icon(Icons.Default.Delete, null) },
-                                            onClick = { menu = false; updateSaved { l -> l.filter { it.id != t.id } } })
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Column(Modifier.heightIn(max = maxLength).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) { entries() }
                     MoreHints(scroll, vertical = true)
                 }
-                AddToMyTools(tool, aiOn) { IconButton(onClick = it, Modifier.size(40.dp)) { Icon(Icons.Default.Add, tr("Add to My tools")) } }
+                add()
             }
-            IconButton(onClick = { onCollapse(!collapsed) }, Modifier.size(36.dp)) {
-                Icon(if (collapsed) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (collapsed) tr("Show My tools") else tr("Fold My tools away"))
+        } else Row(Modifier.height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+            head()
+            if (!folded) {
+                Box {
+                    Row(Modifier.widthIn(max = maxLength).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) { entries() }
+                    MoreHints(scroll, vertical = false)
+                }
+                add()
             }
+        }
+    }
+}
+
+/** Two pens pointing opposite ways. */
+private val MyToolsIcon: ImageVector by lazy {
+    fun androidx.compose.ui.graphics.vector.PathBuilder.pen(y: Float, right: Boolean) {
+        fun x(v: Float) = if (right) v else 24f - v
+        moveTo(x(3f), y - 2.6f); lineTo(x(15.5f), y - 2.6f); lineTo(x(21f), y); lineTo(x(15.5f), y + 2.6f); lineTo(x(3f), y + 2.6f); close()
+        moveTo(x(15.5f), y - 2.6f); lineTo(x(15.5f), y + 2.6f)
+    }
+    ImageVector.Builder("MyTools", 24.dp, 24.dp, 24f, 24f).path(
+        stroke = androidx.compose.ui.graphics.SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+    ) { pen(7.5f, true); pen(16.5f, false) }.build()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SavedToolButton(t: SavedTool, i: Int, count: Int, tool: ToolState, onTool: (ToolState) -> Unit, onAction: (BarItem) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val on = SavedTools.inUse(tool, t)
+    Box(
+        Modifier.padding(1.dp).size(44.dp, 40.dp).clip(RoundedCornerShape(11.dp))
+            .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .border(if (on) 1.5.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(11.dp))
+            .combinedClickable(
+                onClick = { if (t.state != null) onTool(SavedTools.apply(tool, t.state)) else t.bar?.let(onAction) },
+                onLongClick = { menu = true },
+            )
+            .semantics { contentDescription = tr("My tools: {0}", savedName(t)) },
+        contentAlignment = Alignment.Center,
+    ) {
+        SavedToolPicture(t)
+        DropdownMenu(menu, { menu = false }) {
+            val st = t.state
+            if (st != null && st.tool == tool.tool && !on) DropdownMenuItem(
+                text = { Text(tr("Change to the colour and size in use now")) },
+                onClick = { menu = false; updateSaved { l -> l.map { if (it.id == t.id) it.copy(state = tool) else it } } })
+            if (i > 0) DropdownMenuItem(text = { Text(tr("Move towards the start")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i - 1) } })
+            if (i < count - 1) DropdownMenuItem(text = { Text(tr("Move towards the end")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i + 1) } })
+            DropdownMenuItem(text = { Text(tr("Remove")) }, leadingIcon = { Icon(Icons.Default.Delete, null) },
+                onClick = { menu = false; updateSaved { l -> l.filter { it.id != t.id } } })
         }
     }
 }
@@ -344,16 +385,19 @@ private fun <T> ReorderList(items: List<T>, id: (T) -> Any, onMove: (Int, Int) -
 internal fun CustomiseDialog(tool: ToolState, onDismiss: () -> Unit) {
     val app = AdvNotesApp.instance
     val s by app.settings.state.collectAsState()
-    var mine by remember { mutableStateOf(false) }
+    var part by remember { mutableStateOf(0) }
+    val mine = part == 1
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Customise tools")) },
         text = {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!mine, { mine = false }, label = { Text(tr("Toolbar")) })
-                    FilterChip(mine, { mine = true }, label = { Text(tr("My tools")) })
+                    FilterChip(part == 0, { part = 0 }, label = { Text(tr("Toolbar")) })
+                    FilterChip(part == 1, { part = 1 }, label = { Text(tr("My tools")) })
+                    FilterChip(part == 2, { part = 2 }, label = { Text(tr("Theme")) })
                 }
+                if (part == 2) { Spacer(Modifier.height(12.dp)); com.advnotes.app.ui.ThemePicker(Modifier.heightIn(max = 460.dp)); return@Column }
                 Text(tr("Drag the dots to change the order."), Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                     @Composable fun Handle(m: Modifier, what: String) = Box(m.size(44.dp), contentAlignment = Alignment.Center) {
@@ -392,6 +436,6 @@ internal fun CustomiseDialog(tool: ToolState, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onDismiss) { Text(tr("Done")) } },
-        dismissButton = { if (!mine) TextButton({ app.settings.update { it.copy(toolbarItems = "") } }) { Text(tr("Reset")) } },
+        dismissButton = { if (part == 0) TextButton({ app.settings.update { it.copy(toolbarItems = "") } }) { Text(tr("Reset")) } },
     )
 }

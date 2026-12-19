@@ -77,7 +77,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -93,7 +92,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -151,6 +149,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
@@ -164,6 +163,25 @@ private data class TextEdit(
     val slot: Int, val x: Float, val y: Float, val width: Float, val existing: TextBox?,
     val text: String, val size: Float, val color: Int, val font: String = "SYSTEM",
 )
+
+/** A finger tap on an empty spot: where in the view and [at] on the page. */
+private data class QuickMenu(val slot: Int, val x: Float, val y: Float, val at: android.graphics.PointF)
+
+@Composable
+private fun QuickMenuPopup(
+    onDismiss: () -> Unit, clip: Clip?, onPaste: (Clip) -> Unit, onImage: () -> Unit, onText: () -> Unit,
+    onSelectAll: (() -> Unit)?, onNewPage: (() -> Unit)?, onPaper: () -> Unit, onUndo: (() -> Unit)?,
+) = DropdownMenu(true, onDismiss, shape = RoundedCornerShape(16.dp)) {
+    @Composable fun item(icon: ImageVector, label: String, action: () -> Unit) =
+        DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { onDismiss(); action() })
+    if (clip != null) item(Icons.Default.ContentPaste, tr("Paste here")) { onPaste(clip) }
+    item(BarItem.IMAGE.icon, tr("Insert picture"), onImage)
+    item(BarItem.TEXT.icon, tr("Add text"), onText)
+    if (onSelectAll != null) item(RectLassoIcon, tr("Select everything on this page"), onSelectAll)
+    if (onUndo != null) item(BarItem.UNDO.icon, tr("Undo"), onUndo)
+    if (onNewPage != null) item(Icons.AutoMirrored.Filled.NoteAdd, tr("New page after this one"), onNewPage)
+    item(Icons.Default.GridOn, tr("Paper style…"), onPaper)
+}
 
 private data class HwRequest(val strokes: List<com.advnotes.app.model.Stroke>, val image: Bitmap?)
 
@@ -191,6 +209,10 @@ fun EditorScreen(
     var canvas by remember { mutableStateOf<InkCanvasView?>(null) }
     var selInfo by remember { mutableStateOf<SelectionInfo?>(null) }
     var textEdit by remember { mutableStateOf<TextEdit?>(null) }
+    var quickMenu by remember { mutableStateOf<QuickMenu?>(null) }
+    var textDoneAt by remember { mutableStateOf(0L) }
+    /** Where the next picture goes when it was asked for from the quick menu. */
+    var imageAt by remember { mutableStateOf<android.graphics.PointF?>(null) }
     var viewportTick by remember { mutableStateOf(0) }       // bumped on pan/zoom so the text editor follows the page
     var lastTextSize by remember { mutableStateOf(22f) }
     var lastTextFont by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("SYSTEM") }
@@ -232,13 +254,22 @@ fun EditorScreen(
     // While a recording runs the sheet can be hidden; a floating chip reopens it.
     var audioSheet by remember { mutableStateOf(false) }
     /** Pastes [clip] onto page [index]; same place when it comes from another page, nudged when pasted on its own page. */
-    fun pasteOnto(clip: Clip, index: Int) {
+    fun pasteOnto(clip: Clip, index: Int, at: android.graphics.PointF? = null) {
         val book = vm.ui.value.notebook ?: return
         val target = book.pages.getOrNull(index) ?: return
         val off = if (clip.pageId == target.id && clip.notebookId == book.id) 24f else 0f
         // Pasted on another page, it should land where the user is looking.
         val see = canvas?.takeIf { off == 0f && it.page.id == target.id }?.visiblePageRect()
         val b = clip.bounds()
+        if (at != null) {
+            // Pasted at a tapped spot: centred on it, kept on the page.
+            val x = (at.x - b.width() / 2).coerceIn(0f, (com.advnotes.app.model.PAGE_WIDTH - b.width()).coerceAtLeast(0f))
+            scope.launch {
+                val ids = vm.paste(clip, target.id, x - b.left, (at.y - 20f).coerceAtLeast(0f) - b.top)
+                canvases.forEach { it?.pendingSelect = ids }
+            }
+            return
+        }
         val dy = if (see != null && (b.top < see.top || b.top > see.bottom - 60f)) see.top + 40f - b.top else off
         scope.launch {
             val ids = vm.paste(clip, target.id, off, dy)
@@ -320,8 +351,11 @@ fun EditorScreen(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         val v = canvas ?: return@rememberLauncherForActivityResult
+        val spot = imageAt; imageAt = null
         if (uri == null) return@rememberLauncherForActivityResult
-        vm.insertImage(uri, v.visiblePageRect()) { id ->
+        val seen = v.visiblePageRect()
+        if (spot != null) seen.offset(spot.x - seen.centerX(), spot.y - seen.centerY())
+        vm.insertImage(uri, seen) { id ->
             if (id == null) Toast.makeText(ctx, tr("Couldn't open that image"), Toast.LENGTH_SHORT).show()
             else { canvas?.pendingSelectImage = id; vm.setTool(tool.copy(tool = Tool.LASSO)) }
         }
@@ -341,6 +375,7 @@ fun EditorScreen(
     fun finishText() {
         val e = textEdit ?: return
         textEdit = null
+        textDoneAt = System.currentTimeMillis()
         canvases[e.slot]?.editingTextId = null
         val old = e.existing
         if (old != null && old.text == e.text && old.size == e.size && old.color == e.color && old.width == e.width && old.font == e.font) return
@@ -492,6 +527,13 @@ fun EditorScreen(
                 },
             )
         }
+        // Where My tools may float: the page area without the toolbar's edge.
+        androidx.compose.runtime.SideEffect {
+            handle.frame = androidx.compose.ui.geometry.Rect(
+                area.left + if (!split && dock == Dock.LEFT) ownBar.x else 0f, area.top + if (!split && dock == Dock.TOP) ownBar.y else 0f,
+                area.right - if (!split && dock == Dock.RIGHT) ownBar.x else 0f, area.bottom - if (!split && dock == Dock.BOTTOM) ownBar.y else 0f,
+            )
+        }
         Box(Modifier.padding(pad).fillMaxSize().onGloballyPositioned { area = it.boundsInRoot() }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -552,6 +594,12 @@ fun EditorScreen(
                                     override fun onSelectionDrag(x: Float, y: Float) = ws.dragSelection(notebookId, v, x, y)
                                     override fun onSelectionDrop(x: Float, y: Float) = ws.dropSelection(v, x, y, scope)
                                     override fun onSelectionDragCancel() = ws.cancelDrag()
+                                    override fun onCommitPages(pages: List<Page>) = vm.commitAll(pages)
+                                    override fun onNeedPage() { if (vm.ui.value.notebook?.lockPages == false) vm.appendPage() }
+                                    override fun onEmptyTap(x: Float, y: Float) {
+                                        // The tap that ends typing in a text box is just that.
+                                        if (System.currentTimeMillis() - textDoneAt > 700) quickMenu = QuickMenu(slot, x, y, v.viewToPage(x, y))
+                                    }
                                     override fun onTouchStart() {
                                         finishText()
                                         if (activeSlot != slot) {
@@ -583,7 +631,7 @@ fun EditorScreen(
                                     // The view moves only when asked to (page list, new page…), not because scrolling changed the page.
                                     val jump = v.getTag(R.id.canvas_nav) != ui.nav
                                     v.setTag(R.id.canvas_nav, ui.nav)
-                                    v.setPages(nb.pages, ui.pageIndex, jump)
+                                    v.setPages(nb.pages, ui.pageIndex, jump, soft = ui.softNav == ui.nav)
                                 } else v.page = slotPage
                                 v.mathMarks = if (settings.mathCheck && settings.aiEnabled && mathVerdicts.isNotEmpty()) MathCheck.marks(slotPage, mathVerdicts) else emptyList()
                                 v.aiLoops = aiLassos.filter { v.continuous || it.pageId == slotPage.id }.map { InkCanvasView.AiLoop(it.poly, it.note, it.pageId) }
@@ -635,6 +683,21 @@ fun EditorScreen(
                                 vm.commit(v.page.copy(images = v.page.images.map { if (it.id == cropped.id) cropped else it }))
                                 cropping = null
                             }, onCancel = { cropping = null })
+                        }
+                    }
+                    quickMenu?.takeIf { it.slot == slot }?.let { m ->
+                        Box(Modifier.offset { IntOffset(m.x.roundToInt(), m.y.roundToInt()) }) {
+                            QuickMenuPopup(
+                                onDismiss = { quickMenu = null },
+                                clip = InkClipboard.clip,
+                                onPaste = { c -> pasteOnto(c, ui.pageIndex, m.at) },
+                                onImage = { imageAt = m.at; handle.pickImage() },
+                                onText = { startText(slot, m.at.x, m.at.y, null, (com.advnotes.app.model.PAGE_WIDTH - m.at.x - 40f).coerceIn(160f, 450f)) },
+                                onSelectAll = if (slotPage?.let { it.strokes.isEmpty() && it.texts.isEmpty() && it.images.isEmpty() } != false) null else ({ canvases[slot]?.selectAll() }),
+                                onNewPage = if (nb?.lockPages == true) null else ({ vm.insertPage(before = false) }),
+                                onPaper = { showPaper = true },
+                                onUndo = if (ui.canUndo) vm::undo else null,
+                            )
                         }
                     }
                     // Something copied or cut: a Paste chip at the bottom of the page until it's used or dismissed.
@@ -981,8 +1044,9 @@ internal fun ToolBar(
                 }
             }
         }
-        if (vertical) HorizontalDivider(Modifier.width(32.dp).padding(vertical = 6.dp))
-        else VerticalDivider(Modifier.height(32.dp).padding(horizontal = 6.dp))
+    }
+    // Colours and other choices of the tool in hand: a section of their own, so they never scroll away with the tools.
+    val options: @Composable () -> Unit = {
         when (tool.tool) {
             Tool.PEN, Tool.LINE, Tool.SHAPE, Tool.TEXT -> {
                 PEN_COLORS.forEach { c -> ColorDot(c, c == tool.penColor) { onChange(tool.copy(penColor = c)) } }
@@ -997,10 +1061,10 @@ internal fun ToolBar(
                 FilterChip(m == tool.eraserMode, { onChange(tool.copy(eraserMode = m)) },
                     label = { Text(if (m == EraserMode.STROKE) tr("Whole stroke") else tr("Partial")) })
             }
-            Tool.LASSO, Tool.AI_LASSO -> if (!vertical) LassoShapeChips(tool, onChange)
+            Tool.LASSO, Tool.AI_LASSO -> LassoShapeChoice(tool, onChange)
         }
-        // The lasso has a single choice, already in the bar unless that stands upright.
-        if (vertical || (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO)) Box {
+        // The lasso has a single choice, already in the bar.
+        if (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO) Box {
             IconButton(onClick = { optionsAt = "tune" }) { Icon(Icons.Default.Tune, tr("Tool options")) }
             ToolOptionsPopup(optionsAt == "tune", tool, onChange) { optionsAt = null }
         }
@@ -1008,31 +1072,39 @@ internal fun ToolBar(
     // Stays put at the end of the bar while the tools scroll.
     val gear: @Composable () -> Unit = { IconButton(onClick = { customise = true }) { Icon(Icons.Default.Settings, tr("Customise tools")) } }
     val pill = RoundedCornerShape(28.dp)
-    Surface(shape = pill, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
-        val scroll = rememberScrollState()
-        if (vertical) {
-            Column(Modifier.width(60.dp).heightIn(max = 720.dp).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f, fill = false)) {
-                    Column(
-                        Modifier.verticalScroll(scroll).padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) { items() }
-                    MoreHints(scroll, vertical = true)
+    val optionsPart = MaterialTheme.colorScheme.surfaceContainerHighest
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val room = if (vertical) minOf(maxHeight, 760.dp) else maxWidth
+        Surface(shape = pill, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
+            val scroll = rememberScrollState()
+            val optionScroll = rememberScrollState()
+            // The options get the space they need, up to about half the bar; the tools scroll in what is left.
+            if (vertical) {
+                Column(Modifier.width(56.dp).heightIn(max = room).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.weight(1f, fill = false)) {
+                        Column(Modifier.verticalScroll(scroll).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) { items() }
+                        MoreHints(scroll, vertical = true)
+                    }
+                    Box(Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(optionsPart)) {
+                        Column(Modifier.width(48.dp).heightIn(max = room * 0.46f).verticalScroll(optionScroll).padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) { options() }
+                        MoreHints(optionScroll, vertical = true)
+                    }
+                    gear()
                 }
-                gear()
-            }
-        } else {
-            Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
-                    Row(
-                        Modifier.horizontalScroll(scroll).padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) { items() }
-                    MoreHints(scroll, vertical = false)
+            } else {
+                Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
+                        Row(Modifier.horizontalScroll(scroll).padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { items() }
+                        MoreHints(scroll, vertical = false)
+                    }
+                    Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(20.dp)).background(optionsPart), contentAlignment = Alignment.CenterStart) {
+                        Row(Modifier.widthIn(max = room * 0.5f).horizontalScroll(optionScroll).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { options() }
+                        MoreHints(optionScroll, vertical = false)
+                    }
+                    gear()
                 }
-                gear()
             }
         }
     }
@@ -1049,11 +1121,19 @@ private fun ToolButton(icon: ImageVector, label: String, selected: Boolean, onCl
     ) { Icon(icon, label) }
 }
 
-/** Rectangle or freehand, shared by the lasso and the AI lasso. */
+/** Rectangle or freehand, as two small pictures; shared by the lasso and the AI lasso. */
 @Composable
-private fun LassoShapeChips(tool: ToolState, onChange: (ToolState) -> Unit) {
-    FilterChip(tool.lassoRect, { onChange(tool.copy(lassoRect = true)) }, label = { Text(tr("Rectangle")) })
-    FilterChip(!tool.lassoRect, { onChange(tool.copy(lassoRect = false)) }, label = { Text(tr("Freehand")) })
+private fun LassoShapeChoice(tool: ToolState, onChange: (ToolState) -> Unit) {
+    @Composable fun choice(icon: ImageVector, label: String, rect: Boolean) {
+        val on = tool.lassoRect == rect
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+                .selectable(on, role = Role.RadioButton) { onChange(tool.copy(lassoRect = rect)) }.semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, null, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+    }
+    choice(RectLassoIcon, tr("Rectangle"), true)
+    choice(FreeLassoIcon, tr("Freehand"), false)
 }
 
 /** Small preview of a shape, drawn with the same geometry the Shapes tool uses. */
@@ -1116,7 +1196,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                             }
                         }
                     }
-                    Tool.LASSO, Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChips(tool, onChange) }
+                    Tool.LASSO, Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChoice(tool, onChange) }
                 }
                 if (tool.tool == Tool.SHAPE) {
                     Text(tr("Shape"), style = MaterialTheme.typography.labelLarge)

@@ -64,6 +64,15 @@ class WorkspaceTest {
         w.close("a"); assertEquals("b", w.first); assertNull(w.second)
     }
 
+    @Test fun swappingKeepsTheSameNotebookInHand() {
+        val w = ws
+        w.open("a"); w.open("b"); w.split("a", Dock.LEFT); w.fraction = 0.3f
+        w.swap()
+        assertEquals("b" to "a", w.first to w.second); assertEquals("a", w.focused); assertEquals(0.7f, w.fraction, 0.001f)
+        w.turn(); assertTrue(w.stacked)
+        w.unsplit(); assertEquals("a", w.first); assertNull(w.second)
+    }
+
     @Test fun dropSideIsTheNearestEdge() {
         val r = Rect(0f, 100f, 1000f, 700f)
         assertEquals(Dock.RIGHT, dropSide(Offset(800f, 350f), r))

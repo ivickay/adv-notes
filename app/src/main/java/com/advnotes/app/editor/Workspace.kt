@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,6 +32,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -91,6 +92,8 @@ class PaneHandle(val vm: EditorViewModel, val canvases: Array<InkCanvasView?>) {
     var pickImage: () -> Unit = {}
     var record: () -> Unit = {}
     var showPages by mutableStateOf(false)
+    /** The page area in window px, without the edge its own toolbar sits on. */
+    var frame by mutableStateOf(Rect.Zero)
 
     /** The page view at (x, y) in window px. */
     fun canvasAt(x: Float, y: Float): InkCanvasView? = canvases.firstOrNull { v ->
@@ -157,6 +160,12 @@ class Workspace(context: android.content.Context) {
         fraction = 0.5f
     }
 
+    /** The two halves change places. */
+    fun swap() { if (second == null) return; val f = first; first = second; second = f; focus = 1 - focus; fraction = 1 - fraction }
+
+    /** Side by side becomes one above the other, and back. */
+    fun turn() { stacked = !stacked; fraction = 0.5f }
+
     /** Back to one notebook, [keep] or the focused one. */
     fun unsplit(keep: String? = focused) { first = keep ?: first; second = null; focus = 0 }
 
@@ -190,14 +199,20 @@ class Workspace(context: android.content.Context) {
             drag = Drag(source, bmp.asImageBitmap(), area.width() * s, area.height() * s, Offset((v.grabX - area.left) * s, (v.grabY - area.top) * s), area, picture)
         }
         dragPos = windowPoint(v, x, y)
+        // Near the top or bottom of the other half, its pages scroll along.
+        val over = panes.entries.firstOrNull { it.key != source }?.value?.canvasAt(dragPos.x, dragPos.y)
+        if (over !== scrolling) scrolling?.edgeScrollAt(null)
+        scrolling = over
+        over?.let { it.edgeScrollAt(dragPos.y - IntArray(2).also(it::getLocationInWindow)[1]) }
     }
+    private var scrolling: InkCanvasView? = null
 
-    fun cancelDrag() { drag = null }
+    fun cancelDrag() { drag = null; scrolling?.edgeScrollAt(null); scrolling = null }
 
     /** Lets go of a dragged selection. True when it landed on the other half, where it is copied to. */
     fun dropSelection(v: InkCanvasView, x: Float, y: Float, scope: kotlinx.coroutines.CoroutineScope): Boolean {
         val d = drag ?: return false
-        drag = null
+        cancelDrag()
         val from = panes[d.source] ?: return false
         val p = windowPoint(v, x, y)
         val (id, to) = panes.entries.firstOrNull { it.key != d.source && it.value.canvasAt(p.x, p.y) != null }?.toPair() ?: return false
@@ -253,19 +268,11 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     var bar by remember { mutableStateOf(Offset.Zero) }  // size of the shared toolbar while split
     val dock = runCatching { Dock.valueOf(settings.toolbarDock) }.getOrDefault(Dock.TOP)
     val handle = ws.panes[ws.focused]
-    val panel = handle?.vm?.panel?.collectAsState()?.value
-    // My tools float on the left, or on the right when something else is there.
-    val stripRight = dock == Dock.LEFT || (!split && (handle?.showPages == true || (panel?.visible == true && settings.panelSide == "LEFT")))
-    val stripW = if (settings.showMyTools && !settings.myToolsFolded) with(density) { 62.dp.toPx() } else 0f
     fun insets(isFirst: Boolean): PaneInsets {
-        val left = isFirst || ws.stacked; val right = !isFirst || ws.stacked || !split
-        val top = isFirst || !ws.stacked; val bottom = !isFirst || !ws.stacked || !split
-        fun side(on: Boolean, d: Dock, size: Float) = if (split && on && dock == d) size else 0f
+        fun side(touches: Boolean, d: Dock, size: Float) = if (split && touches && dock == d) size else 0f
         return PaneInsets(
-            left = side(left, Dock.LEFT, bar.x) + if (left && !stripRight) stripW else 0f,
-            top = side(top, Dock.TOP, bar.y),
-            right = side(right, Dock.RIGHT, bar.x) + if (right && stripRight) stripW else 0f,
-            bottom = side(bottom, Dock.BOTTOM, bar.y),
+            left = side(isFirst || ws.stacked, Dock.LEFT, bar.x), top = side(isFirst || !ws.stacked, Dock.TOP, bar.y),
+            right = side(!isFirst || ws.stacked, Dock.RIGHT, bar.x), bottom = side(!isFirst || !ws.stacked, Dock.BOTTOM, bar.y),
         )
     }
 
@@ -275,8 +282,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                 others = notebooks.filter { it.trashedAt == null && it.id !in ws.tabs }.map { it.id to it.title },
                 onLibrary = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() },
                 onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { area = it.boundsInWindow() }) {
-                val areaH = maxHeight
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { area = it.boundsInWindow() }) {
                 val shown = listOfNotNull(first, second)
                 val stacked = ws.stacked; val fraction = ws.fraction
                 Layout(content = {
@@ -293,23 +299,29 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                             ) {
                                 EditorScreen(id, onBack = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() }, onSettings = onSettings,
                                     onOpenNotebook = { to -> ws.open(to); ws.panes[to]?.vm?.open(to) }, ws = ws, split = split, insets = insets(i == 0))
-                                if (isFocused) Box(Modifier.fillMaxSize().border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)))
+                                if (isFocused) Box(Modifier.fillMaxSize().border(2.5.dp, MaterialTheme.colorScheme.primary))
                             }
                         }
                     }
-                    if (split) SplitHandle(Modifier.layoutId("handle"), stacked, area, onFraction = { ws.fraction = it }, onClose = { firstGoes -> ws.unsplit(if (firstGoes) second else first) })
+                    if (split) {
+                        var moved by remember { mutableFloatStateOf(0f) }
+                        SplitHandle(Modifier.layoutId("handle"), stacked, area, moved, { moved = it }, knob = false)
+                        SplitHandle(Modifier.layoutId("knob"), stacked, area, moved, { moved = it }, knob = true)
+                    }
                 }) { measurables, c ->
                     val w = c.maxWidth; val h = c.maxHeight
-                    val gap = if (split) 12.dp.roundToPx() else 0
+                    val gap = if (split) 8.dp.roundToPx() else 0
                     val a = if (!split) (if (stacked) h else w) else (((if (stacked) h else w) - gap) * fraction).roundToInt()
                     val b = (if (stacked) h else w) - gap - a
                     fun size(len: Int) = if (!split) Constraints.fixed(w, h) else if (stacked) Constraints.fixed(w, len) else Constraints.fixed(len, h)
                     val p0 = measurables.first { it.layoutId == 0 }.measure(size(a))
                     val p1 = measurables.firstOrNull { it.layoutId == 1 }?.measure(size(b.coerceAtLeast(0)))
                     val hd = measurables.firstOrNull { it.layoutId == "handle" }?.measure(size(gap))
+                    val kn = measurables.firstOrNull { it.layoutId == "knob" }?.measure(Constraints())
                     layout(w, h) {
                         p0.place(0, 0)
-                        if (stacked) { p1?.place(0, a + gap); hd?.place(0, a) } else { p1?.place(a + gap, 0); hd?.place(a, 0) }
+                        if (stacked) { p1?.place(0, a + gap); hd?.place(0, a); kn?.place((w - kn.width) / 2, a + (gap - kn.height) / 2) }
+                        else { p1?.place(a + gap, 0); hd?.place(a, 0); kn?.place(a + (gap - kn.width) / 2, (h - kn.height) / 2) }
                     }
                 }
 
@@ -319,21 +331,10 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                 )) { bar = it }
 
                 if (settings.showMyTools && handle != null) {
-                    val tool by handle.vm.tool.collectAsState()
-                    Box(Modifier.align(if (stripRight) Alignment.BottomEnd else Alignment.BottomStart).padding(start = 5.dp, end = 5.dp, bottom = if (dock == Dock.BOTTOM) 92.dp else 28.dp)) {
-                        MyToolsStrip(
-                            remember(settings.savedTools) { SavedTools.parse(settings.savedTools) }, tool, settings.aiEnabled, settings.myToolsFolded, areaH * 0.5f,
-                            onTool = handle.vm::setTool,
-                            onAction = { b ->
-                                when (b) {
-                                    BarItem.UNDO -> handle.vm.undo(); BarItem.REDO -> handle.vm.redo()
-                                    BarItem.IMAGE -> handle.pickImage(); BarItem.RECORD -> handle.record()
-                                    else -> b.tool?.let { handle.vm.setTool(tool.copy(tool = it)) }
-                                }
-                            },
-                            onCollapse = { f -> app.settings.update { it.copy(myToolsFolded = f) } },
-                        )
-                    }
+                    val frame = if (!split) handle.frame else Rect(
+                        area.left + if (dock == Dock.LEFT) bar.x else 0f, area.top + if (dock == Dock.TOP) bar.y else 0f,
+                        area.right - if (dock == Dock.RIGHT) bar.x else 0f, area.bottom - if (dock == Dock.BOTTOM) bar.y else 0f)
+                    if (frame.width > 1f && frame.height > 1f) FloatingTools(handle, frame.translate(-area.left, -area.top), settings)
                 }
 
                 // Where a dragged tab would go
@@ -372,6 +373,15 @@ internal fun dropSide(p: Offset, area: Rect): Dock? {
     return listOf(Dock.LEFT to x, Dock.RIGHT to 1 - x, Dock.TOP to y, Dock.BOTTOM to 1 - y).minBy { it.second }.first
 }
 
+/** A tiny screen with one half filled in. */
+@Composable
+private fun HalfPicture(first: Boolean, stacked: Boolean, color: Color) = androidx.compose.foundation.Canvas(Modifier.padding(end = 8.dp).size(17.dp, 13.dp)) {
+    val w = size.width; val h = size.height
+    val half = if (stacked) androidx.compose.ui.geometry.Size(w, h / 2) else androidx.compose.ui.geometry.Size(w / 2, h)
+    drawRect(color, topLeft = if (first) Offset.Zero else if (stacked) Offset(0f, h / 2) else Offset(w / 2, 0f), size = half)
+    drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+}
+
 @Composable
 private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onLibrary: () -> Unit, onClose: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -381,11 +391,13 @@ private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, oth
                 key(id) {
                     val title = titles[id].orEmpty()
                     val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
+                    val c = MaterialTheme.colorScheme
+                    val ink = if (on) c.onPrimary else if (visible) c.onPrimaryContainer else c.onSurfaceVariant
                     var at by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     val now by androidx.compose.runtime.rememberUpdatedState(area)
                     Row(
                         Modifier.widthIn(min = 120.dp, max = 250.dp).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                            .background(if (on) MaterialTheme.colorScheme.surface else if (visible) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .background(if (on) c.primary else if (visible) c.primaryContainer else c.surfaceContainerHigh)
                             .onGloballyPositioned { at = it }
                             // Pulling a tab down onto the page opens it beside the current one; sideways scrolls the tabs.
                             .pointerInput(id) {
@@ -400,9 +412,10 @@ private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, oth
                             .padding(start = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
-                            color = if (visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                        IconButton({ onClose(id) }, Modifier.size(38.dp)) { Icon(Icons.Default.Close, tr("Close {0}", title), Modifier.size(16.dp)) }
+                        // In a split view the tab shows which half is its own.
+                        if (visible && ws.second != null) HalfPicture(first = id == ws.first, stacked = ws.stacked, ink)
+                        Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink)
+                        IconButton({ onClose(id) }, Modifier.size(38.dp)) { Icon(Icons.Default.Close, tr("Close {0}", title), Modifier.size(16.dp), tint = ink) }
                     }
                 }
             }
@@ -418,32 +431,103 @@ private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, oth
     }
 }
 
-/** The line between the halves: drag to resize; dragged almost to an edge it closes that half. */
+/**
+ * The line between the halves, and the [knob] in its middle: drag either to resize (almost to an edge closes
+ * that half); tap the knob to swap the halves, turn the split, or end it.
+ */
 @Composable
-private fun SplitHandle(modifier: Modifier, stacked: Boolean, area: Rect, onFraction: (Float) -> Unit, onClose: (firstGoes: Boolean) -> Unit) {
-    var d by remember { mutableFloatStateOf(0f) }
-    var held by remember { mutableStateOf(false) }
+private fun SplitHandle(modifier: Modifier, stacked: Boolean, area: Rect, moved: Float, onMoved: (Float) -> Unit, knob: Boolean) {
+    val ws = AdvNotesApp.instance.workspace
+    var menu by remember { mutableStateOf(false) }
     val total = if (stacked) area.height else area.width
-    Box(
-        modifier
-            // The pages are laid out again only on letting go: resizing them at every step would stutter.
-            .offset { if (stacked) IntOffset(0, d.roundToInt()) else IntOffset(d.roundToInt(), 0) }
-            .background(if (held) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-            .semantics { contentDescription = tr("Resize split view") }
-            .pointerInput(stacked, total) {
-                detectDragGestures(
-                    onDragStart = { held = true; d = 0f }, onDragCancel = { held = false; d = 0f },
-                    onDragEnd = {
-                        held = false
-                        val f = AdvNotesApp.instance.workspace.fraction + if (total > 0) d / total else 0f
-                        d = 0f
-                        when { f < 0.14f -> onClose(true); f > 0.86f -> onClose(false); else -> onFraction(f.coerceIn(0.25f, 0.75f)) }
-                    },
-                ) { change, o -> change.consume(); d += if (stacked) o.y else o.x }
+    val now by androidx.compose.runtime.rememberUpdatedState(moved)
+    val drag = Modifier.pointerInput(stacked, total) {
+        detectDragGestures(
+            onDragStart = { onMoved(0f) }, onDragCancel = { onMoved(0f) },
+            onDragEnd = {
+                val f = ws.fraction + if (total > 0) now / total else 0f
+                onMoved(0f)
+                when { f < 0.14f -> ws.unsplit(ws.second); f > 0.86f -> ws.unsplit(ws.first); else -> ws.fraction = f.coerceIn(0.25f, 0.75f) }
             },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box((if (stacked) Modifier.size(44.dp, 4.dp) else Modifier.size(4.dp, 44.dp)).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.dp)))
+        ) { change, o -> change.consume(); onMoved(now + if (stacked) o.y else o.x) }
+    }
+    // The pages are laid out again only on letting go: resizing them at every step would stutter.
+    val place = modifier.offset { if (stacked) IntOffset(0, moved.roundToInt()) else IntOffset(moved.roundToInt(), 0) }
+    val held = moved != 0f
+    if (!knob) {
+        Box(place.background(if (held) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant).then(drag))
+        return
+    }
+    Box(place) {
+        Surface(
+            if (stacked) Modifier.size(72.dp, 26.dp) else Modifier.size(26.dp, 72.dp),
+            shape = RoundedCornerShape(13.dp), shadowElevation = 4.dp, color = if (held || menu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+        ) {
+            Box(Modifier.fillMaxSize().then(drag).clickable { menu = true }.semantics { contentDescription = tr("Split view options") }, contentAlignment = Alignment.Center) {
+                Box((if (stacked) Modifier.size(30.dp, 4.dp) else Modifier.size(4.dp, 30.dp))
+                    .background(if (held || menu) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp)))
+            }
+        }
+        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
+            Row(Modifier.padding(horizontal = 6.dp)) {
+                IconButton({ menu = false; ws.swap() }) { Icon(if (stacked) Icons.Default.SwapVert else Icons.Default.SwapHoriz, tr("Swap the two notebooks")) }
+                IconButton({ menu = false; ws.turn() }) { Icon(if (stacked) SideBySideIcon else StackedIcon, if (stacked) tr("Put them side by side") else tr("Put them one above the other")) }
+                IconButton({ menu = false; ws.unsplit() }) { Icon(Icons.Default.Close, tr("End split view"), tint = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}
+
+/** Places My tools on an edge of [frame] (px within the workspace) and lets its first button carry it to another. */
+@Composable
+private fun FloatingTools(h: PaneHandle, frame: Rect, settings: com.advnotes.app.data.AppSettings) {
+    val app = AdvNotesApp.instance
+    val tool by h.vm.tool.collectAsState()
+    val edge = runCatching { Dock.valueOf(settings.myToolsEdge) }.getOrDefault(Dock.LEFT)
+    val vertical = edge == Dock.LEFT || edge == Dock.RIGHT
+    val density = LocalDensity.current
+    var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var held by remember { mutableStateOf<Offset?>(null) }   // top left while it is carried
+    val m = with(density) { 4.dp.toPx() }
+    val length = if (vertical) frame.height else frame.width
+    val along = (settings.myToolsAt * length).coerceIn(m, (length - (if (vertical) size.height else size.width) - m).coerceAtLeast(m))
+    val home = when (edge) {
+        Dock.LEFT -> Offset(frame.left + m, frame.top + along); Dock.RIGHT -> Offset(frame.right - size.width - m, frame.top + along)
+        Dock.TOP -> Offset(frame.left + along, frame.top + m); Dock.BOTTOM -> Offset(frame.left + along, frame.bottom - size.height - m)
+    }
+    val homeNow by androidx.compose.runtime.rememberUpdatedState(home)
+    val frameNow by androidx.compose.runtime.rememberUpdatedState(frame)
+    val at = held ?: home
+    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }.onGloballyPositioned { size = it.size }.alpha(if (held != null) 0.85f else 1f)) {
+        MyToolsStrip(
+            remember(settings.savedTools) { SavedTools.parse(settings.savedTools) }, tool, settings.aiEnabled, settings.myToolsFolded, vertical,
+            maxLength = with(density) { (length * 0.6f).toDp() },
+            onTool = h.vm::setTool,
+            onAction = { b ->
+                when (b) {
+                    BarItem.UNDO -> h.vm.undo(); BarItem.REDO -> h.vm.redo()
+                    BarItem.IMAGE -> h.pickImage(); BarItem.RECORD -> h.record()
+                    else -> b.tool?.let { h.vm.setTool(tool.copy(tool = it)) }
+                }
+            },
+            onFold = { f -> app.settings.update { it.copy(myToolsFolded = f) } },
+            mover = Modifier.pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { held = homeNow }, onDragCancel = { held = null },
+                    onDragEnd = {
+                        held?.let { p ->
+                            val f = frameNow; val grip = 21.dp.toPx()
+                            // It settles on the edge nearest to the button being held.
+                            val side = dropSide(Offset((p.x + grip).coerceIn(f.left, f.right - 1), (p.y + grip).coerceIn(f.top, f.bottom - 1)), f) ?: Dock.LEFT
+                            val v = side == Dock.LEFT || side == Dock.RIGHT
+                            val t = if (v) (p.y - f.top) / f.height else (p.x - f.left) / f.width
+                            app.settings.update { it.copy(myToolsEdge = side.name, myToolsAt = t.coerceIn(0f, 1f)) }
+                        }
+                        held = null
+                    },
+                ) { change, d -> change.consume(); held = (held ?: homeNow) + d }
+            },
+        )
     }
 }
 

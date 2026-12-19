@@ -42,6 +42,8 @@ data class EditorUi(
     val canRedo: Boolean = false,
     /** Goes up whenever the view should move to [pageIndex] (not when scrolling there changed it). */
     val nav: Int = 0,
+    /** The [nav] that should only bring the page into view, not scroll to its top (undo on another page). */
+    val softNav: Int = -1,
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -64,8 +66,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val ai: StateFlow<AiState> = _ai
     private var aiJob: Job? = null
 
-    private val undo = HashMap<String, ArrayDeque<Page>>()
-    private val redo = HashMap<String, ArrayDeque<Page>>()
+    /** How the pages touched by one action looked before it (moving something between pages touches two). */
+    private class Step(val pages: List<Page>)
+    /** One history for the whole notebook, so undo always takes back the last thing done, wherever it was. */
+    private val undo = ArrayDeque<Step>()
+    private val redo = ArrayDeque<Step>()
     private var saveJob: Job? = null
     private var dirty = false
 
@@ -106,25 +111,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshUndoFlags() {
-        val id = currentPage?.id
-        _ui.update { it.copy(canUndo = !undo[id].isNullOrEmpty(), canRedo = !redo[id].isNullOrEmpty()) }
+        _ui.update { it.copy(canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty()) }
     }
 
-    private fun replacePage(p: Page) {
+    private fun replacePages(ps: List<Page>) {
         _ui.update { s ->
             val nb = s.notebook ?: return@update s
-            s.copy(notebook = nb.copy(pages = nb.pages.map { if (it.id == p.id) p else it }))
+            s.copy(notebook = nb.copy(pages = nb.pages.map { p -> ps.firstOrNull { it.id == p.id } ?: p }))
         }
         scheduleSave()
     }
 
     /** Called by the canvas after every finished edit. */
-    fun commit(p: Page) {
-        val old = _ui.value.notebook?.pages?.firstOrNull { it.id == p.id } ?: return
-        if (old === p) return
-        undo.getOrPut(p.id) { ArrayDeque() }.apply { addLast(old); if (size > 200) removeFirst() }
-        redo[p.id]?.clear()
-        replacePage(p)
+    fun commit(p: Page) = commitAll(listOf(p))
+
+    /** Several pages changed by one action: undone together. */
+    fun commitAll(ps: List<Page>) {
+        val now = _ui.value.notebook?.pages ?: return
+        val old = ps.mapNotNull { p -> now.firstOrNull { it.id == p.id }?.takeIf { it !== p } }
+        if (old.isEmpty()) return
+        undo.addLast(Step(old)); if (undo.size > 300) undo.removeFirst()
+        redo.clear()
+        replacePages(ps)
         refreshUndoFlags()
     }
 
@@ -170,18 +178,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addLink(l: com.advnotes.app.model.PageLink) { val p = currentPage ?: return; commit(p.copy(links = p.links + l)) }
     fun removeLink(id: String) { val p = currentPage ?: return; commit(p.copy(links = p.links.filter { it.id != id })) }
 
-    fun undo() {
-        val cur = currentPage ?: return
-        val prev = undo[cur.id]?.removeLastOrNull() ?: return
-        redo.getOrPut(cur.id) { ArrayDeque() }.addLast(cur)
-        replacePage(prev); refreshUndoFlags()
-    }
+    fun undo() = step(undo, redo)
+    fun redo() = step(redo, undo)
 
-    fun redo() {
-        val cur = currentPage ?: return
-        val next = redo[cur.id]?.removeLastOrNull() ?: return
-        undo.getOrPut(cur.id) { ArrayDeque() }.addLast(cur)
-        replacePage(next); refreshUndoFlags()
+    private fun step(from: ArrayDeque<Step>, to: ArrayDeque<Step>) {
+        while (true) {
+            val st = from.removeLastOrNull() ?: break
+            val now = _ui.value.notebook?.pages ?: break
+            val cur = st.pages.mapNotNull { p -> now.firstOrNull { it.id == p.id } }
+            if (cur.isEmpty()) continue   // its pages were deleted since
+            to.addLast(Step(cur))
+            replacePages(st.pages)
+            // Show what changed if it isn't on the current page.
+            val i = now.indexOfFirst { it.id == cur.first().id }
+            if (cur.none { it.id == currentPage?.id }) _ui.update { it.copy(pageIndex = i, nav = it.nav + 1, softNav = it.nav + 1) }
+            break
+        }
+        refreshUndoFlags()
     }
 
     fun goTo(index: Int) {
@@ -331,7 +344,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val before = nb.pages.take(s.pageIndex).count { it.id in ids }
             val pages = nb.pages.filter { it.id !in ids }.ifEmpty { listOf(Page()) }
             val idx = pages.indexOfFirst { it.id == curId }.takeIf { it >= 0 } ?: (s.pageIndex - before)
-            ids.forEach { undo.remove(it); redo.remove(it) }
             s.copy(
                 notebook = nb.copy(pages = pages, bookmarks = nb.bookmarks.filter { it.pageId !in ids }),
                 pageIndex = idx.coerceIn(0, pages.size - 1),

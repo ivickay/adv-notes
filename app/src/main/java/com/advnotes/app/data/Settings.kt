@@ -106,6 +106,9 @@ data class AppSettings(
     val savedTools: String? = null,
     val showMyTools: Boolean = true,
     val myToolsFolded: Boolean = false,
+    /** The edge My tools floats on (TOP, BOTTOM, LEFT, RIGHT) and how far along it, 0..1. */
+    val myToolsEdge: String = "LEFT",
+    val myToolsAt: Float = 0.45f,
 )
 
 /**
@@ -179,6 +182,8 @@ class SettingsStore(context: Context) {
         savedTools = prefs.getString("savedTools", null),
         showMyTools = prefs.getBoolean("showMyTools", true),
         myToolsFolded = prefs.getBoolean("myToolsFolded", false),
+        myToolsEdge = prefs.getString("myToolsEdge", null) ?: "LEFT",
+        myToolsAt = prefs.getFloat("myToolsAt", 0.45f),
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -217,6 +222,8 @@ class SettingsStore(context: Context) {
             .putString("savedTools", s.savedTools)
             .putBoolean("showMyTools", s.showMyTools)
             .putBoolean("myToolsFolded", s.myToolsFolded)
+            .putString("myToolsEdge", s.myToolsEdge)
+            .putFloat("myToolsAt", s.myToolsAt)
             .apply()
         _state.value = s
     }

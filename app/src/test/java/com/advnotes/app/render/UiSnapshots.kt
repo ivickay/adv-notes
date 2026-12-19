@@ -139,8 +139,75 @@ class UiSnapshots {
         assertEquals("as large as it was", 240f / from.viewScale, im.w, 8f)
         assertEquals("the notes have the toolbar now", notesId, app.workspace.focused)
         snap("124_dropped")
-        rule.onNodeWithContentDescriptionCompat("Close split view"); settle()
-        assertEquals(null, app.workspace.second)
+        // The knob on the divider: swap, turn, end.
+        fun divider(what: String) { rule.onNodeWithContentDescriptionCompat("Split view options"); rule.onNodeWithContentDescriptionCompat(what); settle() }
+        divider("Swap the two notebooks")
+        assertEquals(paperId, app.workspace.first); assertEquals(notesId, app.workspace.second); assertEquals(notesId, app.workspace.focused)
+        divider("Put them one above the other")
+        assertTrue(app.workspace.stacked)
+        waitForPictures(); snap("127_stacked")
+        divider("End split view")
+        assertEquals(null, app.workspace.second); assertEquals(notesId, app.workspace.first)
+    }
+
+    /** A finger picks up a picture and offers a menu on empty paper; a picture carried to the bottom edge takes the pages along. */
+    @Test fun fingerTapsAndCarryingAcrossPages() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", fingerMode = com.advnotes.app.data.FingerMode.NAVIGATE) }
+        val id = com.advnotes.app.model.newId()
+        app.repo.assetFile(id, "q.png").apply { parentFile?.mkdirs() }.outputStream().use { sampleImage().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        runBlocking { app.repo.save(Notebook(id = id, title = "Carry", paper = PaperStyle.GRID, pages = listOf(
+            com.advnotes.app.model.Page(images = listOf(com.advnotes.app.model.ImageBox(id = "q", asset = "q.png", x = 200f, y = 200f, w = 400f, h = 200f))), com.advnotes.app.model.Page()))) }
+        rule.waitForIdle(); rule.onNodeWithText("Carry").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        val vm = rule.runOnUiThread { app.workspace.panes[id]!!.vm }
+        fun tap(x: Float, y: Float) {
+            rule.runOnUiThread {
+                for (a in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val now = SystemClock.uptimeMillis(); if (a == MotionEvent.ACTION_DOWN) downTime = now
+                    v.dispatchTouchEvent(MotionEvent.obtain(downTime, now, a, 1, arrayOf(MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }),
+                        arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 0.1f }), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0))
+                    ShadowLooper.idleMainLooper(40, TimeUnit.MILLISECONDS)
+                }
+            }
+            settle()
+        }
+        val x = v.pageToViewX(400f); val y = v.pageToViewY(300f)
+        tap(x, y)
+        assertEquals("the finger selects the picture", listOf("q"), v.selectedImages().map { it.id })
+        tap(v.pageToViewX(400f), v.pageToViewY(700f))
+        assertTrue("a tap beside it only lets go", !v.hasSelection())
+        assertTrue(rule.onAllNodesWithText("Insert picture").fetchSemanticsNodes().isEmpty())
+        tap(v.pageToViewX(400f), v.pageToViewY(700f))
+        rule.onNodeWithText("Insert picture").assertIsDisplayed()
+        snap("128_quick_menu")
+        click("Select everything on this page")
+        assertTrue(v.hasSelection())
+        // Hold it at the bottom edge: the pages keep moving under it without letting go.
+        rule.runOnUiThread {
+            v.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, x, y, 0.5f))
+            for (i in 1..20) { ShadowLooper.idleMainLooper(8, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, x, y + (v.height - 12f - y) * i / 20f, 0.5f)) }
+        }
+        val before = rule.runOnUiThread { v.pageToViewY(0f) }
+        repeat(6) { rule.runOnUiThread { ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS) } }
+        val after = rule.runOnUiThread { v.pageToViewY(0f) }
+        assertTrue("keeps scrolling while held: $before -> $after", after < before - 500f)
+        snap("129_carrying")
+        rule.runOnUiThread {
+            // Let go well inside page 2.
+            val target = v.pageToViewY(v.page.height) + 500f
+            for (i in 1..10) { ShadowLooper.idleMainLooper(8, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, x, target, 0.5f)) }
+            v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, x, target, 0f))
+        }
+        settle()
+        fun pages() = vm.ui.value.notebook!!.pages
+        assertEquals("moved to page 2", listOf(0, 1), pages().take(2).map { it.images.size })
+        val im = pages()[1].images.single()
+        assertTrue("whole on its page: ${im.y}", im.y >= 0f && im.y + im.h <= pages()[1].height)
+        assertEquals("still selected", 1, v.selectedImages().size)
+        rule.runOnUiThread { vm.undo() }; settle()
+        assertEquals("one undo brings it back", listOf(1, 0), pages().take(2).map { it.images.size })
+        assertEquals(200f, pages()[0].images.single().y, 0.01f)
     }
 
     /** The gear hides tools and the strip keeps pens; both survive as settings. */
@@ -156,6 +223,10 @@ class UiSnapshots {
         rule.onNodeWithText("Eraser").performClick(); rule.waitForIdle()
         assertEquals(4, com.advnotes.app.editor.SavedTools.parse(app.settings.state.value.savedTools).size)
         rule.onNodeWithContentDescriptionCompat("Customise tools")
+        rule.onNodeWithText("Theme").performClick(); rule.onNodeWithText("Midnight").performClick(); rule.waitForIdle()
+        assertEquals("midnight", app.settings.state.value.editorTheme)
+        snap("125_themes")
+        rule.onNodeWithText("Toolbar").performClick(); rule.waitForIdle()
         snap("125_customise")
         rule.onNode(androidx.compose.ui.test.hasContentDescription("Show Line")).performScrollTo().performClick(); rule.waitForIdle()
         rule.onNode(androidx.compose.ui.test.hasContentDescription("Move Pen")).performScrollTo().performTouchInput {
@@ -167,7 +238,15 @@ class UiSnapshots {
         assertTrue("Pen moved down", bar.indexOfFirst { it.item == com.advnotes.app.editor.BarItem.PEN } == 3)
         rule.onNodeWithText("Done").performClick(); rule.waitForIdle()
         assertTrue(rule.onAllNodesWithContentDescription("Line").fetchSemanticsNodes().isEmpty())
+        // The box moves to another edge by its first button, and folds.
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Fold My tools away")).performTouchInput {
+            down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(150f, 10f)) }; up()
+        }
+        rule.waitForIdle()
+        assertEquals("RIGHT", app.settings.state.value.myToolsEdge)
         snap("126_my_tools")
+        rule.onNodeWithContentDescriptionCompat("Fold My tools away")
+        assertTrue(app.settings.state.value.myToolsFolded)
     }
 
     private fun snap(name: String) {
@@ -783,7 +862,7 @@ class UiSnapshots {
             waitFor("the green tick") { marks().singleOrNull()?.color == com.advnotes.app.editor.AiLasso.GREEN }
             snap("111_ai_lasso_tick")
 
-            rule.onNodeWithText("Freehand").performScrollTo().performClick()
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Freehand")).performScrollTo().performClick()
             settle()
             assertTrue("Freehand is on", !v.tool.lassoRect)
             circle(freehand = true)
@@ -798,7 +877,7 @@ class UiSnapshots {
 
             // Drawing fails: the answer still arrives, as text without tags.
             com.advnotes.app.editor.SolutionRenderer.override = { _, _ -> throw IllegalStateException("no WebView") }
-            rule.onNodeWithText("Rectangle").performScrollTo().performClick()
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Rectangle")).performScrollTo().performClick()
             settle()
             assertTrue("Rectangle is on", v.tool.lassoRect)
             circle()

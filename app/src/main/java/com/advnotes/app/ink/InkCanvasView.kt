@@ -93,6 +93,12 @@ class InkCanvasView(context: Context) : View(context) {
         /** The dragged selection was let go. True when it was dropped somewhere else, so it stays put here. */
         fun onSelectionDrop(x: Float, y: Float): Boolean = false
         fun onSelectionDragCancel() {}
+        /** Something was moved from one page to another: both changed in one action. */
+        fun onCommitPages(pages: List<Page>) {}
+        /** A dragged item is being held at the very end of the last page. */
+        fun onNeedPage() {}
+        /** A finger tapped where there is nothing, at (x, y) in view px. */
+        fun onEmptyTap(x: Float, y: Float) {}
     }
 
     // ---- pages one below the other ----
@@ -114,7 +120,7 @@ class InkCanvasView(context: Context) : View(context) {
     private fun rel(i: Int) = PageStrip.offset(at, i) { sheet(it).height }
 
     /** Gives the canvas the notebook's pages. [jump] scrolls to page [show]; otherwise the view stays where it is. */
-    fun setPages(pages: List<Page>, show: Int, jump: Boolean) {
+    fun setPages(pages: List<Page>, show: Int, jump: Boolean, soft: Boolean = false) {
         if (pages.isEmpty()) return
         var i = pages.indexOfFirst { it.id == page.id }
         val fresh = i < 0
@@ -126,8 +132,107 @@ class InkCanvasView(context: Context) : View(context) {
         page = pages[i]
         if (fresh) {
             if (width > 0) { fitPage(); restoreDocY?.let { ty = insetTop - it * scale }; restoreDocY = null; clampViewport(); afterViewportChange() }
-        } else if (jump) showPage(show, animate = true)
+        } else if (jump) {
+            val k = show.coerceIn(0, pages.size - 1)
+            val top = toViewY(rel(k)); val bottom = toViewY(rel(k) + sheet(k).height)
+            if (soft && top < height * 0.7f && bottom > height * 0.3f) activate(k) else showPage(k, animate = true)
+        }
     }
+
+    // ---- scrolling while something is dragged to the edge ----
+    private var edgeY: Float? = null
+    private var edgeTime = 0L
+    private var edgeStuck = 0L
+    private var askedForPage = false
+    private val edgeStep = Runnable { edgeScroll() }
+
+    /**
+     * Something is being dragged at view y [y]: near the top or bottom the pages keep scrolling, faster the
+     * closer to the edge, until it moves away or is let go ([y] null).
+     */
+    fun edgeScrollAt(y: Float?) {
+        val was = edgeY
+        edgeY = y?.takeIf { continuous && edgeSpeed(it) != 0f }
+        if (edgeY != null && was == null) { edgeTime = android.os.SystemClock.uptimeMillis(); edgeStuck = 0L; stopFling(); postOnAnimation(edgeStep) }
+        if (edgeY == null && was != null) { removeCallbacks(edgeStep); directDraw = false; afterViewportChange() }
+        if (y == null) askedForPage = false
+    }
+
+    /** Pixels per second to scroll by for a pointer at [y]; positive shows what is further down. */
+    private fun edgeSpeed(y: Float): Float {
+        val zone = min(90f * density, height / 4f)
+        val up = (insetTop + zone - y) / zone; val down = (y - (height - insetBottom - zone)) / zone
+        val d = if (down > 0) min(down, 1f) else if (up > 0) -min(up, 1f) else return 0f
+        return Math.signum(d) * (90f + 900f * abs(d) * abs(d)) * density
+    }
+
+    private fun edgeScroll() {
+        val y = edgeY ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = (now - edgeTime).coerceIn(1L, 50L); edgeTime = now
+        val before = ty
+        ty -= edgeSpeed(y) * dt / 1000f
+        clampViewport()
+        if (abs(ty - before) < 0.5f) {
+            // At the end of the notebook: holding on there for a moment adds a page to drop it on.
+            if (edgeSpeed(y) > 0) { edgeStuck += dt; if (edgeStuck > 500 && !askedForPage) { askedForPage = true; listener?.onNeedPage() } }
+        } else edgeStuck = 0L
+        directDraw = true
+        if (mode == Mode.MOVE_SEL) { selDx = toPageX(dragVx) - startX; selDy = toPageY(dragVy) - startY; notifySelection() } else activateMiddle()
+        listener?.onViewport(); invalidate()
+        postOnAnimation(edgeStep)
+    }
+    /** Where the pointer moving the selection is, in view px. */
+    private var dragVx = 0f; private var dragVy = 0f
+
+    /** Lets go of the moved selection: it belongs to the page its middle is on, and never hangs over a page's edge. */
+    private fun dropSelectionOnPage() {
+        val sel = selection
+        if (!continuous || sel == null || sel.ids.isEmpty()) { applySelectionTransform(); return }
+        val w = sel.bounds.width(); val h = sel.bounds.height()
+        val k = PageStrip.pageAt(sel.bounds.centerY() + selDy, at, strip.size) { sheet(it).height }
+        val ph = sheet(k).height
+        var top = sel.bounds.top + selDy - rel(k)
+        top = if (h <= ph) top.coerceIn(0f, ph - h) else 0f
+        if (w <= PAGE_WIDTH) selDx = (sel.bounds.left + selDx).coerceIn(min(0f, sel.bounds.left), max(PAGE_WIDTH - w, sel.bounds.left)) - sel.bounds.left
+        val dy = top - sel.bounds.top; val dx = selDx
+        if (k == at) { if (selDx != 0f || selDy != 0f) selDy = dy; applySelectionTransform(); return }
+        val src = page; val dst = strip[k]
+        val left = src.copy(strokes = src.strokes.filter { it.id !in sel.strokeIds }, texts = src.texts.filter { it.id !in sel.textIds },
+            images = src.images.filter { it.id !in sel.imageIds }, audios = src.audios.filter { it.id !in sel.audioIds })
+        val got = dst.copy(strokes = dst.strokes + src.strokes.filter { it.id in sel.strokeIds }.map { it.translated(dx, dy) },
+            texts = dst.texts + src.texts.filter { it.id in sel.textIds }.map { it.translated(dx, dy) },
+            images = dst.images + src.images.filter { it.id in sel.imageIds }.map { it.translated(dx, dy) },
+            audios = dst.audios + src.audios.filter { it.id in sel.audioIds }.map { it.translated(dx, dy) })
+        selDx = 0f; selDy = 0f; selection = null
+        committing = true; page = left; committing = false
+        strip = strip.toMutableList().also { it[k] = got }
+        layerDirty = true
+        listener?.onCommitPages(listOf(left, got))
+        activate(k)
+        setSelection(sel.strokeIds, sel.textIds, sel.imageIds, sel.audioIds)
+    }
+
+    /** Selects the picture or text box at page point (x, y), topmost first. False when there is none. */
+    private fun selectObjectAt(x: Float, y: Float): Boolean {
+        val text = page.texts.lastOrNull { t -> x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t) }
+        val image = if (text == null) page.images.lastOrNull { im -> x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h } else null
+        if (text == null && image == null) return false
+        loopArea = null
+        setSelection(emptySet(), setOfNotNull(text?.id), setOfNotNull(image?.id))
+        return true
+    }
+
+    /** Everything on the active page. */
+    fun selectAll() {
+        loopArea = null
+        setSelection(page.strokes.map { it.id }.toSet(), page.texts.map { it.id }.toSet(), page.images.map { it.id }.toSet(), page.audios.map { it.id }.toSet())
+    }
+
+    private var tapStopped = false
+    private var tapHadSelection = false
+    private val emptyTap = Runnable { offerMenu() }
+    private fun offerMenu() { if (mode == Mode.IDLE && selection == null) listener?.onEmptyTap(navDownX, navDownY) }
 
     /** Scrolls so that page [index] starts at the top of the view. */
     fun showPage(index: Int, animate: Boolean) {
@@ -788,11 +893,11 @@ class InkCanvasView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(tx, ty)
         canvas.scale(scale, scale)
-        canvas.clipRect(0f, 0f, PAGE_WIDTH, page.height)
 
-        // selected items, with the in-progress move/scale applied
+        // selected items, with the in-progress move/scale applied; while moving they pass over page edges
         selection?.let { sel ->
             canvas.save()
+            if (mode != Mode.MOVE_SEL) canvas.clipRect(0f, 0f, PAGE_WIDTH, page.height)
             canvas.translate(selDx, selDy)
             canvas.scale(selScale, selScale, sel.bounds.left, sel.bounds.top)
             for (im in page.images) if (im.id in sel.imageIds) renderer.drawImage(canvas, im, liveImages(im))
@@ -802,6 +907,7 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.restore()
         }
 
+        canvas.clipRect(0f, 0f, PAGE_WIDTH, page.height)
         // Audio player cards, above the ink like the link chips, with the live playback progress.
         audioHits = page.audios.map { ab ->
             val sel = selection
@@ -982,6 +1088,9 @@ class InkCanvasView(context: Context) : View(context) {
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(emptyTap)
+                tapStopped = flinging || scrollAnim != null
+                tapHadSelection = selection != null
                 stopFling()
                 if (continuous) { listener?.onTouchStart(); if (selection?.let { selTouches(it, e.x, e.y) } != true) activateAt(e.y) }
                 // An audio card's play button and progress bar take the tap; the rest of the
@@ -1007,7 +1116,8 @@ class InkCanvasView(context: Context) : View(context) {
                     markStylus()
                     beginInput(e, 0, finger = false)
                 } else if (fingersNavigate()) {
-                    beginNavigate(e, -1)
+                    // A finger on the selection moves or resizes it, like the pen does.
+                    if (selection?.let { selTouches(it, e.x, e.y) } == true) beginInput(e, 0, finger = true) else beginNavigate(e, -1)
                 } else {
                     beginInput(e, 0, finger = true)
                 }
@@ -1130,7 +1240,15 @@ class InkCanvasView(context: Context) : View(context) {
                 if (swipeAxis == 2) -Math.signum(over) * inset * 0.5f else 0f, 280)
         } else settleOver(overX, overY)
         if (!navMoved && e.eventTime - navDownTime < 250) {
-            if (e.eventTime - lastTapTime < 350) { if (continuous) fitKeeping(docY) else fitPage(); lastTapTime = 0 } else lastTapTime = e.eventTime
+            if (e.eventTime - lastTapTime < 350) { if (continuous) fitKeeping(docY) else fitPage(); lastTapTime = 0 } else {
+                lastTapTime = e.eventTime
+                val px = toPageX(navDownX); val py = toPageY(navDownY)
+                if (tapStopped) Unit   // the tap only stopped the scrolling
+                else if (selectObjectAt(px, py)) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                else if (tapHadSelection) clearSelection()
+                // Wait out a double tap (which fits the page) before offering the menu.
+                else if (px in 0f..PAGE_WIDTH && py in 0f..page.height) postDelayed(emptyTap, 360)
+            }
         }
         markLayerIfMoved()
     }
@@ -1269,7 +1387,12 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             Mode.SHAPE, Mode.TEXT -> { curX = x; curY = y }
-            Mode.MOVE_SEL -> { selDx = x - startX; selDy = y - startY; notifySelection(); listener?.onSelectionDrag(vx, vy) }
+            Mode.MOVE_SEL -> {
+                selDx = x - startX; selDy = y - startY; dragVx = vx; dragVy = vy
+                notifySelection(); listener?.onSelectionDrag(vx, vy)
+                val inside = vx >= 0 && vx <= width && hypot(selDx, selDy) * scale > 6 * density
+                edgeScrollAt(if (inside && selectedCount > 0) vy else null)
+            }
             Mode.SCALE_SEL -> selection?.let { sel ->
                 val b = sel.bounds
                 val w0 = max(b.width(), 1f); val h0 = max(b.height(), 1f)
@@ -1394,8 +1517,11 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             Mode.MOVE_SEL -> {
+                edgeScrollAt(null)
+                // A finger tap always slides a little; that isn't a move.
+                if (activeIsFinger && hypot(selDx, selDy) * scale < 8 * density) { selDx = 0f; selDy = 0f; notifySelection() }
                 val i = e.findPointerIndex(activePointer).coerceAtLeast(0)
-                if (listener?.onSelectionDrop(e.getX(i), e.getY(i)) == true) { selDx = 0f; selDy = 0f; notifySelection() } else applySelectionTransform()
+                if (listener?.onSelectionDrop(e.getX(i), e.getY(i)) == true) { selDx = 0f; selDy = 0f; notifySelection() } else dropSelectionOnPage()
             }
             Mode.SCALE_SEL -> applySelectionTransform()
             else -> Unit
@@ -1406,7 +1532,7 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun cancelInput() {
-        if (mode == Mode.MOVE_SEL) listener?.onSelectionDragCancel()
+        if (mode == Mode.MOVE_SEL) { edgeScrollAt(null); listener?.onSelectionDragCancel() }
         handler.removeCallbacks(holdRunnable)
         pts.clear(); snapped = emptyList(); lassoPts.clear()
         eraseStrokes = null; eraseTexts = null

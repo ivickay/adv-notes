@@ -174,7 +174,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                     THEME_SEEDS.forEach { c -> ColorDot(c, s.themeSeed == c && s.editorTheme.isEmpty(), 34.dp) { app.settings.update { it.copy(themeSeed = c, editorTheme = "") } } }
                     CustomColorDots(s.themeSeed.takeIf { it != 0 && s.editorTheme.isEmpty() }, 34.dp) { c -> app.settings.update { it.copy(themeSeed = c or 0xFF000000.toInt(), editorTheme = "") } }
                 }
-                FieldLabel(tr("Editor themes"), tr("Themes with a light and a dark version follow the Theme setting; dark-only ones stay dark."))
+                FieldLabel(tr("Themes"), tr("Themes with a light and a dark version follow the Theme setting; dark-only ones stay dark."))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     EDITOR_THEMES.forEach { t -> EditorThemeSwatch(t, s.editorTheme == t.key, isDarkNow = LocalAppDark.current) {
                         app.settings.update { it.copy(editorTheme = if (it.editorTheme == t.key) "" else t.key) }
@@ -975,7 +975,7 @@ private fun LocalLogs() {
 
 /** A small preview card of an editor theme: its background with the three accent colours. */
 @Composable
-private fun EditorThemeSwatch(t: EditorTheme, selected: Boolean, isDarkNow: Boolean, onClick: () -> Unit) {
+internal fun EditorThemeSwatch(t: EditorTheme, selected: Boolean, isDarkNow: Boolean, onClick: () -> Unit) {
     val v = t.variant(isDarkNow)
     val shape = RoundedCornerShape(14.dp)
     Column(
