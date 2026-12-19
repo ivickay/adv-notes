@@ -668,6 +668,8 @@ class UiSnapshots {
             snap("111_ai_lasso_tick")
 
             rule.onNodeWithText("Freehand").performScrollTo().performClick()
+            settle()
+            assertTrue("Freehand is on", !v.tool.lassoRect)
             circle(freehand = true)
             waitFor("the solution") { v.page.images.size == 1 }
             assertTrue("drawn from the AI's page", drawn.single().contains("class=\"b\""))
@@ -680,6 +682,8 @@ class UiSnapshots {
             // Drawing fails: the answer still arrives, as text without tags.
             com.advnotes.app.editor.SolutionRenderer.override = { _, _ -> throw IllegalStateException("no WebView") }
             rule.onNodeWithText("Rectangle").performScrollTo().performClick()
+            settle()
+            assertTrue("Rectangle is on", v.tool.lassoRect)
             circle()
             waitFor("the plain solution") { v.page.texts.size == 1 }
             assertEquals("x = 4", v.page.texts[0].text)

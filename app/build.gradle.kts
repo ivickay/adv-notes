@@ -75,6 +75,8 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        // Say why a test failed in the build log, not only in the report.
+        unitTests.all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
