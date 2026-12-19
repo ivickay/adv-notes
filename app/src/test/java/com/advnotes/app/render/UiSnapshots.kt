@@ -676,7 +676,8 @@ class UiSnapshots {
             assertTrue("under the question", v.page.images[0].y > 404f && v.page.texts.isEmpty())
             waitForPictures()
             snap("112_ai_lasso_solution")
-            rule.onNodeWithContentDescriptionCompat("Undo")
+            // Reaching the lasso choice may have scrolled the toolbar.
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Undo")).performScrollTo().performClick()
             waitFor("undo") { v.page.images.isEmpty() }
 
             // Drawing fails: the answer still arrives, as text without tags.
