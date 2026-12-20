@@ -553,12 +553,12 @@ fun EditorScreen(
                             listOfNotNull(
                                 InkClipboard.clip?.let { c -> act(tr("Paste here"), true) { pasteOnto(c, ui.pageIndex, m.at) } },
                                 act(tr("Insert picture")) { imageAt = m.at; handle.pickImage() },
-                                act(tr("Add text")) { startText(slot, m.at.x, m.at.y, null, (com.advnotes.app.model.PAGE_WIDTH - m.at.x - 40f).coerceIn(160f, 450f)) },
                                 if (empty) null else act(tr("Select all")) { canvases[slot]?.selectAll() },
                                 if (ui.canUndo) act(tr("Undo")) { vm.undo() } else null,
                             ),
                             more = listOfNotNull(
                                 if (nb?.lockPages == true) null else act(tr("New page after this one")) { vm.insertPage(before = false) },
+                                act(tr("Rotate page 90°")) { canvases[slot]?.page?.id?.let { vm.rotatePages(setOf(it)) } },
                                 act(tr("Paper style…")) { showPaper = true },
                             ),
                         )
@@ -619,6 +619,14 @@ fun EditorScreen(
                             },
                             onLock = { canvas?.lockSelection() },
                             onDuplicate = { canvas?.duplicateSelection() },
+                            onTurn = if (canvas?.onlyInk == true) ({ canvas?.turnSelection() }) else null,
+                            onSticker = if (canvas?.onlyInk == true) fun() {
+                                val v = canvas ?: return
+                                val key = com.advnotes.app.ink.StickerBook.add(v.selectedStrokes())
+                                v.clearSelection()
+                                vm.setTool(vm.tool.value.copy(tool = Tool.STICKER, sticker = key, stickerTurn = 0, stickerFlip = false))
+                                Toast.makeText(ctx, tr("Saved to your stickers – tap the page to add it"), Toast.LENGTH_SHORT).show()
+                            } else null,
                             onColor = { canvas?.recolorSelection(it) },
                             onDelete = { canvas?.deleteSelection() },
                         )
@@ -858,7 +866,8 @@ internal fun ToolBar(
     if (customise) CustomiseDialog(tool) { customise = false }
     val items: @Composable () -> Unit = {
         grip()
-        fun pick(t: Tool) { if (tool.tool == t) { optionsAt = "tool" } else { optionsAt = null; onChange(tool.copy(tool = t)) } }
+        // Stickers start with choosing one.
+        fun pick(t: Tool) { if (tool.tool == t) { optionsAt = "tool" } else { optionsAt = if (t == Tool.STICKER) "tool" else null; onChange(tool.copy(tool = t)) } }
         ToolbarLayout.parse(barItems).forEach { (item, shown) ->
             if (!shown || (item == BarItem.AI_LASSO && !aiLasso)) return@forEach
             key(item) {
@@ -893,6 +902,11 @@ internal fun ToolBar(
                     label = { Text(if (m == EraserMode.STROKE) tr("Whole stroke") else tr("Partial")) })
             }
             Tool.LASSO, Tool.AI_LASSO -> LassoShapeChoice(tool, onChange)
+            Tool.STICKER -> {
+                BarButton(L.Rotate, tr("Turn")) { onChange(tool.copy(stickerTurn = (tool.stickerTurn + 1) % 4)) }
+                BarButton(L.Flip, tr("Flip"), selected = tool.stickerFlip) { onChange(tool.copy(stickerFlip = !tool.stickerFlip)) }
+                StickerStrip(tool, onChange)
+            }
         }
         // The lasso has a single choice, already in the bar.
         if (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO) Box {
@@ -986,7 +1000,7 @@ private fun ValueRow(label: String, value: String) = Row(Modifier.fillMaxWidth()
 @Composable
 private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (ToolState) -> Unit, onDismiss: () -> Unit) {
     // Opens next to the tool's icon in the toolbar instead of as a dialog in the middle of the screen.
-    PanelMenu(expanded, onDismiss, Modifier.width(300.dp), title = BarItem.entries.first { it.tool == tool.tool }.label) {
+    PanelMenu(expanded, onDismiss, Modifier.width(if (tool.tool == Tool.STICKER) 384.dp else 300.dp), title = BarItem.entries.first { it.tool == tool.tool }.label) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tool.tool) {
@@ -1017,6 +1031,12 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                         }
                     }
                     Tool.LASSO, Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChoice(tool, onChange) }
+                    Tool.STICKER -> {
+                        StickerGrid(tool) { onChange(tool.copy(sticker = it)); onDismiss() }
+                        ValueRow(tr("Size"), "${tool.stickerSize.roundToInt()}")
+                        Slider(tool.stickerSize, { onChange(tool.copy(stickerSize = (it / 10).roundToInt() * 10f)) }, Modifier.semantics { contentDescription = tr("Sticker size") }, valueRange = 40f..160f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PEN_COLORS.forEach { c -> ColorDot(c, c == tool.penColor) { onChange(tool.copy(penColor = c)) } } }
+                    }
                 }
                 if (tool.tool == Tool.SHAPE) {
                     Text(tr("Shape"), style = MaterialTheme.typography.labelLarge)
@@ -1055,12 +1075,16 @@ private fun SelectionBar(
     onCrop: (() -> Unit)?,
     onLock: () -> Unit,
     onDuplicate: () -> Unit,
+    /** Only for ink. */
+    onTurn: (() -> Unit)?,
+    onSticker: (() -> Unit)?,
     onColor: (Int) -> Unit,
     onDelete: () -> Unit,
 ) = ContextBar(
     at, area,
     listOfNotNull(
         onSolve?.let { BarAction(tr("Solve"), strong = true, onClick = it) },
+        if (hasItems) BarAction(tr("Duplicate"), onClick = onDuplicate) else null,
         if (hasItems) BarAction(tr("Copy"), onClick = onCopy) else onPicture?.let { BarAction(tr("Copy"), onClick = it) },
         if (hasItems) BarAction(tr("Cut"), onClick = onCut) else null,
         onCrop?.let { BarAction(tr("Crop"), onClick = it) },
@@ -1072,11 +1096,12 @@ private fun SelectionBar(
             }
         }) else null,
         if (hasItems) BarAction(tr("Lock"), onClick = onLock) else null,
-        BarAction(tr("To text"), onClick = onToText),
         if (hasItems) BarAction(tr("Delete"), danger = true, onClick = onDelete) else null,
     ),
     more = listOfNotNull(
-        if (hasItems) BarAction(tr("Duplicate"), onClick = onDuplicate) else null,
+        onTurn?.let { BarAction(tr("Rotate 90°"), onClick = it) },
+        onSticker?.let { BarAction(tr("Save as a sticker"), onClick = it) },
+        BarAction(tr("To text"), onClick = onToText),
         if (hasItems) BarAction(tr("Move to page…"), onClick = onMove) else null,
         if (hasItems) onPicture?.let { BarAction(tr("Copy the area as a picture"), onClick = it) } else null,
         BarAction(tr("Link to page…"), onClick = onLink),

@@ -33,7 +33,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-enum class Tool { PEN, HIGHLIGHTER, ERASER, LASSO, LINE, SHAPE, TEXT, AI_LASSO }
+enum class Tool { PEN, HIGHLIGHTER, ERASER, LASSO, LINE, SHAPE, TEXT, AI_LASSO, STICKER }
 enum class EraserMode { STROKE, PARTIAL }
 
 /** Outline of the AI lasso, so it reads as a different tool from the selecting lasso. */
@@ -52,6 +52,11 @@ data class ToolState(
     val shape: ShapeKind = ShapeKind.RECT,
     /** Both lassos drag out a rectangle; false draws a freehand loop. */
     val lassoRect: Boolean = true,
+    /** The sticker in hand: a [Part], or "my:" and the id of one of the student's own; quarter turns, mirrored, and how long parts are. */
+    val sticker: String = "RESISTOR",
+    val stickerTurn: Int = 0,
+    val stickerFlip: Boolean = false,
+    val stickerSize: Float = 80f,
 )
 
 data class InputPrefs(
@@ -221,6 +226,11 @@ class InkCanvasView(context: Context) : View(context) {
         val text = page.texts.lastOrNull { t -> t.id !in locked && x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t) }
         val image = if (text == null) page.images.lastOrNull { im -> im.id !in locked && x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h } else null
         // A line or the outline of a shape is a small target, so it goes before a picture it is drawn on.
+        if (text == null) {
+            val reach = 12f * density / scale; val b = RectF()
+            page.strokes.lastOrNull { s -> Stickers.isPart(s) && s.id !in locked && run { Geometry.bounds(s, b); b.inset(-reach, -reach); b.contains(x, y) } && (s.count == 1 || ShapeEdit.distance(s, x, y) < reach) }
+                ?.let { loopArea = null; setSelection(setOf(it.id), emptySet()); return true }
+        }
         if (text == null) shapeAt(x, y)?.let { loopArea = null; setSelection(it.ids, emptySet()); return true }
         if (text == null && image == null) return false
         loopArea = null
@@ -590,7 +600,7 @@ class InkCanvasView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
 
     // ---- gesture state ----
-    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, MOVE_SEL, SCALE_SEL, RESHAPE, NAVIGATE }
+    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, STICKER, MOVE_SEL, SCALE_SEL, RESHAPE, NAVIGATE }
 
     private var mode = Mode.IDLE
     private var activePointer = -1
@@ -991,7 +1001,17 @@ class InkCanvasView(context: Context) : View(context) {
                 val l = min(startX, curX); val t = min(startY, curY)
                 canvas.drawRect(l, t, max(startX, curX), max(t + 40f, max(startY, curY)), textBoxPaint.apply { strokeWidth = 1.5f / scale })
             }
+            Mode.STICKER -> stickerNow().let { p ->
+                p.strokes.forEach { renderer.draw(canvas, it, live = true) }
+                endPaint.strokeWidth = 2.2f * density / scale
+                p.joins.forEach { (x, y) -> canvas.drawCircle(x, y, 7f * density / scale, endPaint) }
+            }
             else -> Unit
+        }
+        // Where the next part can be joined on.
+        if (tool.tool == Tool.STICKER && !directDraw) {
+            endPaint.strokeWidth = 1.2f * density / scale
+            Stickers.free(ends()).forEach { canvas.drawCircle(it.x, it.y, 3.5f * density / scale, endPaint) }
         }
         canvas.restore()
 
@@ -1407,6 +1427,7 @@ class InkCanvasView(context: Context) : View(context) {
     private fun beginInput(e: MotionEvent, index: Int, finger: Boolean) {
         activePointer = e.getPointerId(index)
         activeIsFinger = finger
+        moveEnds = null
         val vx = e.getX(index); val vy = e.getY(index)
         val x = toPageX(vx); val y = toPageY(vy)
         startX = x; startY = y; curX = x; curY = y
@@ -1467,9 +1488,19 @@ class InkCanvasView(context: Context) : View(context) {
             }
             Tool.SHAPE, Tool.LINE -> mode = Mode.SHAPE
             Tool.TEXT -> mode = Mode.TEXT
+            Tool.STICKER -> mode = Mode.STICKER
         }
         invalidate()
     }
+
+    private var moveEnds: Pair<List<Stickers.End>, List<Stickers.End>>? = null
+    private val stickerReach get() = (13f * density / scale).coerceIn(5f, 30f)
+    private var endsFor: Page? = null
+    private var pageEnds: List<Stickers.End> = emptyList()
+    /** The connections of the circuit parts on the active page. */
+    private fun ends(): List<Stickers.End> { if (endsFor !== page) { endsFor = page; pageEnds = Stickers.ends(page.strokes) }; return pageEnds }
+    private fun stickerNow() = Stickers.place(tool, ends(), startX, startY, curX.coerceIn(0f, PAGE_WIDTH), curY.coerceIn(0f, page.height), stickerReach)
+    private val endPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF3B6CFF.toInt() }
 
     private fun pressureOf(e: MotionEvent, index: Int, finger: Boolean, h: Int = -1): Float {
         if (finger) return 0.6f
@@ -1522,9 +1553,17 @@ class InkCanvasView(context: Context) : View(context) {
                     lassoPts += x; lassoPts += y
                 }
             }
-            Mode.SHAPE, Mode.TEXT -> { curX = x; curY = y }
+            Mode.SHAPE, Mode.TEXT, Mode.STICKER -> { curX = x; curY = y }
             Mode.MOVE_SEL -> {
                 selDx = x - startX; selDy = y - startY; dragVx = vx; dragVy = vy
+                // Circuit parts click onto the ends of the parts around them.
+                if (hypot(selDx, selDy) * scale > 8 * density) {
+                    val (mine, others) = moveEnds ?: page.strokes.partition { it.id in selection?.strokeIds.orEmpty() }.let { (a, b) -> Stickers.ends(a) to Stickers.ends(b) }.also { moveEnds = it }
+                    if (mine.isNotEmpty() && others.isNotEmpty()) {
+                        val (dx, dy, _) = Stickers.snap(mine.map { Stickers.End(it.x + selDx, it.y + selDy, it.ox, it.oy) }, others, stickerReach)
+                        selDx += dx; selDy += dy
+                    }
+                }
                 notifySelection(); listener?.onSelectionDrag(vx, vy)
                 val inside = vx >= 0 && vx <= width && hypot(selDx, selDy) * scale > 6 * density
                 edgeScrollAt(if (inside && selectedCount > 0) vy else null)
@@ -1591,7 +1630,11 @@ class InkCanvasView(context: Context) : View(context) {
         val r = tool.eraserSize / 2f / scale
         val locked = page.lockedIds
         if (tool.eraserMode == EraserMode.STROKE) {
-            if (strokes.removeAll { it.id !in locked && Geometry.strokeHitsCircle(it, x, y, r) }) eraseChanged = true
+            val hit = strokes.filter { it.id !in locked && Geometry.strokeHitsCircle(it, x, y, r) }
+            if (hit.isNotEmpty()) {
+                val gone = Stickers.whole(strokes, hit.mapTo(HashSet()) { it.id }) - locked
+                strokes.removeAll { it.id in gone }; eraseChanged = true
+            }
             if (texts.removeAll { t ->
                     t.id !in locked && x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t)
                 }) eraseChanged = true
@@ -1646,6 +1689,13 @@ class InkCanvasView(context: Context) : View(context) {
                         .map { shapeStroke(it, InkKind.PEN, tool.penColor, tool.penWidth) }
                     commit(page.copy(strokes = page.strokes + s))
                     setSelection(s.map { it.id }.toSet(), emptySet(), quiet = true)
+                }
+            }
+            Mode.STICKER -> {
+                val p = stickerNow()
+                if (p.strokes.isNotEmpty()) {
+                    commit(page.copy(strokes = page.strokes + p.strokes))
+                    if (p.joins.isNotEmpty()) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 }
             }
             Mode.TEXT -> {
@@ -1883,7 +1933,8 @@ class InkCanvasView(context: Context) : View(context) {
         return if (first) null else b
     }
 
-    private fun setSelection(strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet(), quiet: Boolean = false) {
+    private fun setSelection(picked: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet(), quiet: Boolean = false) {
+        val strokeIds = Stickers.whole(page.strokes, picked)
         val b = boundsOf(page, strokeIds, textIds, imageIds, audioIds)
         if (b == null) { clearSelection(); return }
         b.inset(-6f, -6f)
@@ -2057,12 +2108,31 @@ class InkCanvasView(context: Context) : View(context) {
     fun duplicateSelection() {
         val sel = selection ?: return
         val off = 24f
-        val ns = page.strokes.filter { it.id in sel.strokeIds }.map { it.translated(off, off).copy(id = newId()) }
+        val ns = Stickers.fresh(page.strokes.filter { it.id in sel.strokeIds }.map { it.translated(off, off) })
         val nt = page.texts.filter { it.id in sel.textIds }.map { it.translated(off, off).copy(id = newId()) }
         val ni = page.images.filter { it.id in sel.imageIds }.map { it.translated(off, off).copy(id = newId()) }
         val na = page.audios.filter { it.id in sel.audioIds }.map { it.translated(off, off).copy(id = newId()) }
         commit(page.copy(strokes = page.strokes + ns, texts = page.texts + nt, images = page.images + ni, audios = page.audios + na))
         setSelection(ns.map { it.id }.toSet(), nt.map { it.id }.toSet(), ni.map { it.id }.toSet(), na.map { it.id }.toSet())
+    }
+
+    /** Only ink is selected, so it can be turned or kept as a sticker. */
+    val onlyInk: Boolean get() = selection?.let { it.strokeIds.isNotEmpty() && it.textIds.isEmpty() && it.imageIds.isEmpty() && it.audioIds.isEmpty() } == true
+
+    /** Turns the selected ink a quarter to the right. */
+    fun turnSelection() {
+        val sel = selection?.takeIf { onlyInk } ?: return
+        val mine = page.strokes.filter { it.id in sel.strokeIds }
+        val (cx, cy) = Stickers.middle(mine)
+        var turned = Stickers.rotated(mine, 1, cx, cy)
+        // Never off the page.
+        val b = RectF(); turned.forEachIndexed { i, s -> val r = Geometry.bounds(s); if (i == 0) b.set(r) else b.union(r) }
+        val dx = if (b.left < 0) -b.left else if (b.right > PAGE_WIDTH) max(PAGE_WIDTH - b.right, -b.left) else 0f
+        val dy = if (b.top < 0) -b.top else if (b.bottom > page.height) max(page.height - b.bottom, -b.top) else 0f
+        if (dx != 0f || dy != 0f) turned = turned.map { it.translated(dx, dy) }
+        val byId = turned.associateBy { it.id }
+        commit(page.copy(strokes = page.strokes.map { byId[it.id] ?: it }))
+        setSelection(sel.strokeIds, emptySet())
     }
 
     fun recolorSelection(color: Int) {

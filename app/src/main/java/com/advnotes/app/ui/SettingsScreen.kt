@@ -140,6 +140,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
             }
 
             if (on("look")) SettingsGroup(tr("Appearance"), L.Palette) {
+                var name by remember { mutableStateOf(s.appName) }
+                OutlinedTextField(
+                    name, { v -> name = v.take(40); app.settings.update { it.copy(appName = v.take(40).trim().ifEmpty { com.advnotes.app.data.DEFAULT_NAME }) } },
+                    Modifier.fillMaxWidth(), label = { Text(tr("Name on the home screen")) }, singleLine = true,
+                )
                 ThemePicker()
                 FieldLabel(tr("Font"))
                 APP_FONTS.forEach { (key, name, family) ->

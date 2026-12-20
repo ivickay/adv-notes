@@ -75,7 +75,7 @@ class ShapeEdit(val kind: ShapeKind, val strokes: List<Stroke>, val v: FloatArra
     companion object {
         /** The shape [s] is (part of), or null when it is handwriting, a piece of something or an AI mark. */
         fun of(page: Page, s: Stroke): ShapeEdit? {
-            if (s.pressure || s.count < 2 || s.id.startsWith("aimark")) return null
+            if (s.pressure || s.count < 2 || Stickers.isPart(s) || s.id.startsWith("aimark")) return null
             val c = corners(s) ?: return null
             if (c.size == 4) {
                 if (s.kind == InkKind.PEN) arrowHead(page, s, c)?.let { return it }

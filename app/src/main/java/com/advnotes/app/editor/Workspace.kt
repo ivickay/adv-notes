@@ -1,6 +1,5 @@
 package com.advnotes.app.editor
 
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.zIndex
 import com.advnotes.app.ui.L
 import android.graphics.Bitmap
@@ -57,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -293,7 +294,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
             val open = ws.tabs.toList()
             val others = remember(notebooks, open) { notebooks.asSequence().filter { it.trashedAt == null && it.id !in open }.take(40).map { it.id to it.title }.toList() }
             if (handle != null && (tabbed || !barHidden)) EditorTopBar(handle, settings, !barHidden, onBack = leave, onHide = { barHidden = true }, onSettings = onSettings) {
-                if (tabbed) TabStrip(ws, titles, area,
+                if (tabbed) TabStrip(ws, titles, area, if (dock == Dock.TOP) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
                     others = others,
                     onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
                 else NotebookTitle(handle)
@@ -466,15 +467,33 @@ private fun androidx.compose.foundation.layout.RowScope.NotebookTitle(h: PaneHan
     }
 }
 
+/** How far the feet of a tab run out to each side. */
+private val FLARE = 9.dp
+
+/** A divider's tab: round shoulders, and feet that curve out into what it stands on. */
+private val TabShape = object : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val f = with(density) { FLARE.toPx() }; val r = with(density) { 12.dp.toPx() }; val w = size.width; val h = size.height
+        return androidx.compose.ui.graphics.Outline.Generic(androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, h); quadraticTo(f, h, f, h - f)
+            lineTo(f, r); quadraticTo(f, 0f, f + r, 0f)
+            lineTo(w - f - r, 0f); quadraticTo(w - f, 0f, w - f, r)
+            lineTo(w - f, h - f); quadraticTo(w - f, h, w, h)
+            close()
+        })
+    }
+}
+
 /**
- * The open notebooks, all equally wide and together filling the bar. Drag a tab sideways to another place,
+ * The open notebooks as the dividers of a ring binder, all equally wide and together filling the bar: the one in
+ * front runs into [below], what is under the bar, and the others stand darker behind it. Drag a tab sideways to another place,
  * or down onto the page to open it beside the current one.
  */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onClose: (String) -> Unit) {
+private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, below: Color, others: List<Pair<String, String>>, onClose: (String) -> Unit) {
     val density = LocalDensity.current
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 4.dp).height(36.dp)) {
-        val gap = with(density) { 4.dp.toPx() }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).padding(start = 12.dp, end = 10.dp).fillMaxHeight()) {
+        val gap = with(density) { 2.dp.toPx() }; val flare = with(density) { FLARE.toPx() }
         val n = ws.tabs.size.coerceAtLeast(1)
         val step = (constraints.maxWidth + gap) / n
         val stepNow by androidx.compose.runtime.rememberUpdatedState(step)
@@ -490,11 +509,14 @@ private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, 
                 val title = titles[id].orEmpty()
                 val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
                 val c = MaterialTheme.colorScheme
-                val ink = if (on) c.onPrimary else if (visible) c.primary else c.onSurfaceVariant
+                val paper = if (on) c.primary else androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.primary, if (visible) 0.42f else 0.26f)
+                val ink = if (on) c.onPrimary else if (paper.luminance() > 0.35f) Color(0xFF1A1A1A) else Color.White
+                val lift by androidx.compose.animation.core.animateDpAsState(if (on || held != null) 4.dp else 9.dp, label = "tab lift")
                 Row(
-                    Modifier.offset { IntOffset(left.roundToInt(), 0) }.zIndex(if (held != null) 1f else 0f)
-                        .width(with(density) { width.toDp() }).fillMaxHeight().clip(RoundedCornerShape(11.dp))
-                        .background(if (on) c.primary else if (visible || held != null) c.primaryContainer else c.onSurface.copy(alpha = 0.07f).compositeOver(c.surfaceContainer))
+                    Modifier.offset { IntOffset((left - flare).roundToInt(), 0) }.zIndex(if (held != null) 3f else if (on) 2f else if (visible) 1f else 0f)
+                        .width(with(density) { (width + 2 * flare).toDp() }).fillMaxHeight().padding(top = lift).shadow(if (on) 5.dp else 2.dp, TabShape, clip = false).clip(TabShape)
+                        // Solid behind the name, then running out into the page below.
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to paper, (if (on) 0.6f else 0.7f) to paper, 1f to if (on) below else androidx.compose.ui.graphics.lerp(paper, c.surfaceContainer, 0.75f)))
                         .onGloballyPositioned { at = it }
                         .clickable { ws.show(id) }
                         .pointerInput(id) {
@@ -516,7 +538,7 @@ private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, 
                             }
                         }
                         .semantics { contentDescription = tr("Tab: {0}", title) }
-                        .padding(start = 12.dp),
+                        .padding(start = 12.dp + FLARE, end = FLARE, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val roomy = step > with(density) { 92.dp.toPx() }

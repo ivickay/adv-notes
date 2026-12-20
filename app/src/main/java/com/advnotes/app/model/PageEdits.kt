@@ -41,7 +41,7 @@ fun Page.duplicated(): Page {
     val ids = HashMap<String, String>()
     fun id(old: String) = newId().also { ids[old] = it }
     return copy(
-        id = newId(), strokes = strokes.map { it.copy(id = id(it.id)) }, texts = texts.map { it.copy(id = id(it.id)) },
+        id = newId(), strokes = com.advnotes.app.ink.Stickers.fresh(strokes).also { l -> l.forEachIndexed { i, s -> ids[strokes[i].id] = s.id } }, texts = texts.map { it.copy(id = id(it.id)) },
         images = images.map { it.copy(id = id(it.id)) }, audios = audios.map { it.copy(id = id(it.id)) }, links = links.map { it.copy(id = newId()) },
     ).copy(locked = locked.map { l -> Lock(items = l.items.mapNotNull { ids[it] }) })
 }

@@ -17,6 +17,10 @@ private fun line(path: String) = lazy {
 
 /** The app's one icon set: thin, rounded lines. From Lucide (ISC licence, see assets/licenses/lucide.txt). */
 object L {
+    val Sticker by line("M1.5 12h4l1.6-5 3 10 3-10 3 10 1.6-5h4.8")
+    val Flip by line("M12 3v18 M8 7l-5 10h5z M16 7l5 10h-5z")
+    val ListRows by line("M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01")
+    val Tiles by line("M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z")
     val Add by line("M5 12h14 M12 5v14")
     val AddPage by line("M11.35 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v5.35 M14 2v5a1 1 0 0 0 1 1h5 M14 19h6 M17 16v6")
     val AddPhotoAlternate by line("M16 5h6 M19 2v6 M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5 M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21 M7 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z")

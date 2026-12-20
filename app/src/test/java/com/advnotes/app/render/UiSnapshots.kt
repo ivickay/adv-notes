@@ -389,7 +389,7 @@ class UiSnapshots {
         }
         rule.waitForIdle(); rule.onNodeWithText("Twice").performClick(); settle(); hammer()
         rule.onNodeWithContentDescriptionCompat("Settings"); settle(); hammer()
-        rule.onNodeWithText("Trash").performClick(); settle(); hammer()
+        rule.onNodeWithContentDescriptionCompat("Trash"); settle(); hammer()
         // And two quick taps open a notebook once.
         rule.mainClock.autoAdvance = false
         repeat(2) { rule.onNodeWithText("Twice").performClick(); rule.mainClock.advanceTimeBy(32) }
@@ -421,6 +421,75 @@ class UiSnapshots {
         click("Lock"); settle()
         assertEquals(1, v.page.locked.size)
         assertEquals(1, runBlocking { app.repo.load(id) }!!.pages[0].locked.size)
+    }
+
+    /** Circuit parts: pick one, tap the page, tap its end for the next; select, turn and erase them whole. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun stickers() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT", editorTheme = "forest") }
+        // Every part, as it is drawn.
+        val all = com.advnotes.app.ink.Part.entries.flatMapIndexed { i, p ->
+            com.advnotes.app.ink.Stickers.make(p.name, 110f, 0xFF1A1A1A.toInt(), 3f).map { it.translated(110f + i % 6 * 155f, 90f + i / 6 * 130f) }
+        }
+        val ids = runBlocking { listOf(
+            app.repo.save(Notebook(title = "All parts", paper = PaperStyle.PLAIN, pages = listOf(com.advnotes.app.model.Page(strokes = all)))).id,
+            app.repo.save(Notebook(title = "Circuit", paper = PaperStyle.PLAIN)).id, app.repo.save(Notebook(title = "Power systems", paper = PaperStyle.PLAIN)).id) }
+        rule.waitForIdle(); rule.onNodeWithText("All parts").performClick(); settle()
+        rule.runOnUiThread { app.workspace.open(ids[2]); app.workspace.open(ids[0]) }; settle()
+        snap("160_all_parts")
+        rule.runOnUiThread { app.workspace.open(ids[1]) }; settle()
+        rule.onNodeWithContentDescriptionCompat("Stickers"); settle()
+        snap("161_picker")
+        rule.onAllNodesWithContentDescription("Battery").let { it[it.fetchSemanticsNodes().size - 1] }.performClick(); settle()
+        assertEquals("the list closes once one is picked", 1, rule.onAllNodesWithContentDescription("Battery").fetchSemanticsNodes().size)
+        val v = rule.runOnUiThread { app.workspace.panes[ids[1]]!!.canvases[0]!! }
+        fun at(x: Float, y: Float) = v.pageToViewX(x) to v.pageToViewY(y)
+        fun put(k: String, x: Float, y: Float, dx: Float = 0f, dy: Float = 0f) {
+            rule.runOnUiThread { val vm = app.workspace.panes[ids[1]]!!.vm; vm.setTool(vm.tool.value.copy(sticker = k)) }; settle()
+            val (a, b) = at(x, y); val (c, d) = at(x + dx, y + dy)
+            pen(v, if (dx == 0f && dy == 0f) line(a, b, a + 1f, b) else line(a, b, c, d), { 0.5f }); settle()
+        }
+        put("BATTERY", 300f, 300f); put("RESISTOR", 340f, 300f); put("AMMETER", 420f, 300f); put("INDUCTOR", 500f, 300f, 0f, 50f)
+        put("CAPACITOR", 500f, 380f, -50f, 0f); put("LAMP", 420f, 380f); put("SWITCH", 340f, 380f); put("WIRE", 260f, 380f, 0f, -78f); put("GROUND", 260f, 380f)
+        val ends = com.advnotes.app.ink.Stickers.ends(v.page.strokes)
+        assertEquals("all joined up", 0, com.advnotes.app.ink.Stickers.free(ends).size)
+        snap("162_circuit")
+        val before = v.page.strokes.size
+        rule.onNodeWithContentDescriptionCompat("Lasso"); settle()
+        val (rx, ry) = at(380f, 300f)
+        pen(v, box(rx, ry, 45f, 45f), { 0.5f }); settle()
+        assertEquals("the whole resistor", 3, v.selectedCount)
+        snap("163_selected")
+        rule.onNodeWithText("More").performClick(); settle(); snap("164_more")
+        click("Save as a sticker"); settle()
+        assertEquals(1, com.advnotes.app.ink.StickerBook.all.value.size)
+        val (mx, my) = at(700f, 600f); pen(v, line(mx, my, mx + 1f, my), { 0.5f }); settle()
+        assertEquals(before + 3, v.page.strokes.size)
+        rule.onNodeWithContentDescriptionCompat("Eraser"); settle()
+        pen(v, line(mx, my - 30f, mx, my + 30f), { 0.5f }); settle()
+        assertEquals("gone in one go", before, v.page.strokes.size)
+        rule.runOnUiThread { com.advnotes.app.ink.StickerBook.remove(com.advnotes.app.ink.StickerBook.all.value[0].id) }
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean") }
+    }
+
+    /** Home as pictures and as a list that has room for whole names. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun homeAsAList() {
+        val app = AdvNotesApp.instance
+        val f = com.advnotes.app.model.Folder(name = "Power Systems and Electrical Machines", color = 0xFF3FA66B.toInt())
+        runBlocking { app.repo.updateFolders { listOf(f) }; app.repo.save(Notebook(title = "B31GA Electrical Power Systems Exam 2024 with questions and worked answers")); app.repo.save(Notebook(title = "In it", folder = f.id)) }
+        app.settings.update { it.copy(editorTheme = "forest") }
+        rule.waitForIdle(); settle()
+        rule.onNodeWithText("Peter's Notes").assertExists()
+        snap("165_home")
+        rule.onNodeWithContentDescriptionCompat("Show as a list"); settle()
+        snap("166_list")
+        rule.onNodeWithText(f.name).performClick(); settle()
+        rule.onNodeWithText("In it").assertExists()
+        rule.onNodeWithContentDescriptionCompat("Show as pictures"); settle()
+        runBlocking { app.repo.updateFolders { emptyList() } }
+        app.settings.update { it.copy(editorTheme = "ocean") }
     }
 
     /** Tabs share the bar equally and change places; the divider carries both halves along and opens up. */

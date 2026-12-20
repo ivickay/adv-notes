@@ -91,7 +91,6 @@ fun LibraryScreen(
     val app = AdvNotesApp.instance
     val allNotebooks by app.repo.summaries.collectAsState()
     val notebooks = remember(allNotebooks) { allNotebooks.filter { it.trashedAt == null } }
-    val trashedCount = allNotebooks.count { it.trashedAt != null }
     val sync by app.drive.status.collectAsState()
     val settings by app.settings.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -182,8 +181,6 @@ fun LibraryScreen(
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var searching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var byName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    /** All notebooks in one list instead of folder by folder. */
-    var flat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var at by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val here = tree[at]
     // Notebooks ("n:id") and folders ("f:id") ticked for moving or deleting; null when not choosing.
@@ -191,11 +188,11 @@ fun LibraryScreen(
     var folderDialog by remember { mutableStateOf<Pair<Folder?, String?>?>(null) }   // folder to edit (or null), parent
     var deletingFolder by remember { mutableStateOf<Folder?>(null) }
     var moving by remember { mutableStateOf<Set<String>?>(null) }
-    val openImport = { importInto = if (flat || searching) null else here?.id; importLauncher.launch(arrayOf("*/*")) }
-    val shownFolders = if (flat || searching) (if (searching && query.isNotBlank()) folders.filter { it.name.contains(query.trim(), ignoreCase = true) } else emptyList()) else tree.children(here?.id)
-    val shown = remember(notebooks, query, byName, flat, searching, at, tree) {
+    val openImport = { importInto = if (searching) null else here?.id; importLauncher.launch(arrayOf("*/*")) }
+    val shownFolders = if (searching) (if (query.isNotBlank()) folders.filter { it.name.contains(query.trim(), ignoreCase = true) } else emptyList()) else tree.children(here?.id)
+    val shown = remember(notebooks, query, byName, searching, at, tree) {
         notebooks.filter { nb ->
-            if (searching) query.isBlank() || nb.title.contains(query.trim(), ignoreCase = true) else flat || tree[nb.folder]?.id == tree[at]?.id
+            if (searching) query.isBlank() || nb.title.contains(query.trim(), ignoreCase = true) else tree[nb.folder]?.id == tree[at]?.id
         }.let { l -> if (byName) l.sortedBy { it.title.lowercase() } else l.sortedByDescending { it.updatedAt } }
     }
     val drag = remember { LibraryDrag() }
@@ -212,7 +209,7 @@ fun LibraryScreen(
             if (fs.isNotEmpty()) app.repo.updateFolders { l -> l.map { if (it.id in fs) it.copy(parent = to) else it } }
             app.repo.moveTo(ns, to)
             if (!undo) return@launch
-            val r = snackbar.showSnackbar(tr("Moved to {0}", tree[to]?.name ?: tr("Folders")), actionLabel = tr("Undo"))
+            val r = snackbar.showSnackbar(tr("Moved to {0}", tree[to]?.name ?: tr("Home")), actionLabel = tr("Undo"))
             if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
                 if (was.isNotEmpty()) app.repo.updateFolders { l -> l.map { if (it.id in was) it.copy(parent = was[it.id]) else it } }
                 wasN.forEach { (f, ids) -> app.repo.moveTo(ids, f) }
@@ -221,23 +218,24 @@ fun LibraryScreen(
     }
     /** A ticked item takes the other ticked ones along. */
     fun carried(k: String) = picked?.takeIf { k in it } ?: setOf(k)
-    fun go(folder: String?) { at = folder; flat = false; searching = false; picked = null }
+    fun go(folder: String?) { at = folder; searching = false; picked = null }
     androidx.activity.compose.BackHandler(enabled = picked != null || searching || here != null) {
         if (!com.advnotes.app.PenGuard.backIsFromPen()) when { picked != null -> picked = null; searching -> { searching = false; query = "" }; else -> go(here?.parent) }
     }
 
-    val cs = MaterialTheme.colorScheme
+    val cs = MaterialTheme.colorScheme; val rows = settings.listView
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().background(cs.surfaceContainer).onGloballyPositioned { origin = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero) }.windowInsetsPadding(WindowInsets.systemBars)) {
-        val wide = maxWidth >= 600.dp; val side = if (maxWidth >= 1000.dp) 236.dp else 200.dp
+        val wide = maxWidth >= 600.dp; val side = if (maxWidth >= 1000.dp) 260.dp else 224.dp
         Row(Modifier.fillMaxSize()) {
             if (wide) Column(Modifier.width(side).fillMaxHeight()) {
-                Text("Adv Notes", Modifier.padding(start = 20.dp, top = 18.dp, bottom = 14.dp), style = MaterialTheme.typography.titleLarge)
-                SideItem(L.Search, tr("Search"), searching) { searching = true; flat = false; picked = null }
-                SideItem(L.Folder, tr("Folders"), (!searching && !flat) || drag.over == "", drag.place(null), count = folders.size) { go(null) }
-                SideItem(L.Notes, tr("All notes"), !searching && flat, count = notebooks.size) { flat = true; searching = false; picked = null }
-                SideItem(L.Trash, tr("Trash"), false, count = trashedCount, onClick = onTrash)
-                SideItem(L.Gear, tr("Settings"), false, Modifier.semantics { contentDescription = tr("Settings") }, onClick = onSettings)
+                Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(settings.appName, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    BarButton(L.Trash, tr("Trash"), Modifier.size(36.dp), onClick = onTrash)
+                    BarButton(L.Gear, tr("Settings"), Modifier.size(36.dp), onClick = onSettings)
+                }
+                SideItem(L.Search, tr("Search"), searching) { searching = true; picked = null }
+                SideItem(L.Home, tr("Home"), !searching || drag.over == "", drag.place(null)) { go(null) }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().heightIn(max = 190.dp).aspectRatio(1.35f)) }
                 }
@@ -256,8 +254,8 @@ fun LibraryScreen(
                             }
                         }
                     } else PageHeader(
-                        when { searching -> tr("Search"); flat -> tr("All notes"); here != null -> here.name; else -> tr("Folders") },
-                        onBack = if (here != null && !flat && !searching) ({ go(here.parent) }) else null,
+                        when { searching -> tr("Search"); here != null -> here.name; else -> tr("Home") },
+                        onBack = if (here != null && !searching) ({ go(here.parent) }) else null,
                     ) {
                         if (!wide) { BarButton(L.Search, tr("Search")) { searching = !searching }; BarButton(L.Trash, tr("Trash"), onClick = onTrash); BarButton(L.Gear, tr("Settings"), onClick = onSettings) }
                         BarButton(if (byName) L.Sort else L.Recent, if (byName) tr("Sorted by name") else tr("Newest first")) { byName = !byName }
@@ -270,35 +268,36 @@ fun LibraryScreen(
                                 when (sync) { is SyncStatus.Done -> tr("Synced"); is SyncStatus.Error, SyncStatus.NeedsSignIn -> tr("Sync problem"); else -> tr("Sync now") },
                             ) { scope.launch { app.drive.sync() } }
                         }
+                        BarButton(if (rows) L.Tiles else L.ListRows, if (rows) tr("Show as pictures") else tr("Show as a list")) { app.settings.update { it.copy(listView = !it.listView) } }
                     }
                     if (searching) SearchPill(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
                     // Where this folder is, each step a way back.
-                    if (here != null && !flat && !searching) Row(
+                    if (here != null && !searching) Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         @Composable fun step(label: String, to: String?) = Text(label, (if (to != null || !wide) drag.place(to) else Modifier).clip(RoundedCornerShape(8.dp))
                             .background(if (to != null && drag.over == to) cs.primary.copy(alpha = 0.3f) else androidx.compose.ui.graphics.Color.Transparent).clickable { go(to) }.padding(horizontal = 6.dp, vertical = 4.dp),
                             color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        step(tr("Folders"), null)
+                        step(tr("Home"), null)
                         tree.path(here.parent).forEach { f -> androidx.compose.material3.Icon(L.Forward, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant); step(f.name, f.id) }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(118.dp),
+                        columns = if (rows) GridCells.Fixed(1) else GridCells.Adaptive(118.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp, 10.dp, 18.dp, 40.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (rows) 2.dp else 18.dp),
                     ) {
                         if (searching && query.isNotBlank()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { com.advnotes.app.search.PageSearchResults(query, onOpen) }
                         if (!searching && picked == null) item(key = "create") {
-                            CreateTile(canFolder = !flat && tree.canCreateIn(here?.id), onNotebook = { creating = true }, onFolder = { folderDialog = null to here?.id }, onImport = openImport)
+                            CreateTile(row = rows, canFolder = tree.canCreateIn(here?.id), onNotebook = { creating = true }, onFolder = { folderDialog = null to here?.id }, onImport = openImport)
                         }
                         items(shownFolders, key = { "f:" + it.id }) { f ->
                             val k = "f:" + f.id; val inside = remember(tree, notebooks) { tree.subtree(f.id).let { t -> notebooks.count { it.folder in t } } }
                             LibraryTile(
                                 k, f.name, trn(inside, "{0} note", "{0} notes"), drag.place(f.id), drag.over == f.id, drag, { carried(k) }, { moveTo(drag.keys, it, undo = true) }, ticked = picked?.let { k in it },
                                 onClick = { picked?.let { p -> picked = if (k in p) p - k else p + k } ?: go(f.id) },
-                                onLong = { picked = (picked ?: emptySet()) + k },
+                                onLong = { picked = (picked ?: emptySet()) + k }, row = rows,
                                 menu = { close ->
                                     PanelItem(tr("Rename and colour"), L.Edit) { close(); folderDialog = f to f.parent }
                                     PanelItem(tr("Move to a folder"), L.FolderUp) { close(); moving = setOf(k) }
@@ -311,7 +310,7 @@ fun LibraryScreen(
                             LibraryTile(
                                 k, nb.title, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(nb.updatedAt)), Modifier, false, drag, { carried(k) }, { moveTo(drag.keys, it, undo = true) }, ticked = picked?.let { k in it },
                                 onClick = { picked?.let { p -> picked = if (k in p) p - k else p + k } ?: onOpen(nb.id) },
-                                onLong = { picked = (picked ?: emptySet()) + k },
+                                onLong = { picked = (picked ?: emptySet()) + k }, row = rows,
                                 menu = { close ->
                                     PanelItem(tr("Edit"), L.Edit) { close(); editing = nb }
                                     PanelItem(tr("Move to a folder"), L.FolderUp) { close(); moving = setOf(k) }
@@ -375,7 +374,7 @@ fun LibraryScreen(
         NotebookDialog(null) { title, paper, color, cover ->
             creating = false
             if (title != null) scope.launch {
-                val nb = app.repo.save(Notebook(title = title, paper = paper, paperColor = color, cover = cover, folder = if (flat) null else here?.id))
+                val nb = app.repo.save(Notebook(title = title, paper = paper, paperColor = color, cover = cover, folder = here?.id))
                 onOpen(nb.id)
             }
         }

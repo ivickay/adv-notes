@@ -86,6 +86,7 @@ enum class BarItem(private val en: String, val icon: ImageVector, val tool: Tool
     LINE("Line", L.HorizontalRule, Tool.LINE),
     SHAPE("Shapes", L.Category, Tool.SHAPE),
     TEXT("Text", L.TextFields, Tool.TEXT),
+    STICKER("Stickers", L.Sticker, Tool.STICKER),
     IMAGE("Insert image", L.AddPhotoAlternate),
     RECORD("Record class audio", L.Mic);
 
@@ -135,6 +136,7 @@ object SavedTools {
         Tool.SHAPE -> now.copy(tool = saved.tool, penColor = saved.penColor, penWidth = saved.penWidth, shape = saved.shape)
         Tool.HIGHLIGHTER -> now.copy(tool = saved.tool, hlColor = saved.hlColor, hlWidth = saved.hlWidth, hlStraight = saved.hlStraight)
         Tool.ERASER -> now.copy(tool = saved.tool, eraserMode = saved.eraserMode, eraserSize = saved.eraserSize)
+        Tool.STICKER -> now.copy(tool = saved.tool, sticker = saved.sticker, stickerTurn = saved.stickerTurn, stickerFlip = saved.stickerFlip)
         Tool.LASSO, Tool.AI_LASSO -> now.copy(tool = saved.tool, lassoRect = saved.lassoRect)
     }
 
@@ -181,7 +183,7 @@ private fun PenPicture(color: Int, highlighter: Boolean, mirror: Boolean = false
 private fun sizeLabel(s: ToolState): String = when (s.tool) {
     Tool.HIGHLIGHTER -> "${s.hlWidth.roundToInt()}"
     Tool.ERASER -> "${s.eraserSize.roundToInt()}"
-    Tool.LASSO, Tool.AI_LASSO -> ""
+    Tool.LASSO, Tool.AI_LASSO, Tool.STICKER -> ""
     else -> "%.1f".format(java.util.Locale.ROOT, s.penWidth)
 }
 
@@ -194,6 +196,7 @@ private fun SavedToolPicture(t: SavedTool, mirror: Boolean = false) {
         when {
             s != null && s.tool == Tool.PEN -> PenPicture(s.penColor, highlighter = false, mirror)
             s != null && s.tool == Tool.HIGHLIGHTER -> PenPicture(s.hlColor, highlighter = true, mirror)
+            s != null && s.tool == Tool.STICKER -> StickerPicture(s.sticker, 34.dp, MaterialTheme.colorScheme.onSurface, s.stickerTurn, s.stickerFlip)
             else -> Icon(bar.icon, null, Modifier.size(22.dp),
                 tint = if (s != null && s.tool in listOf(Tool.LINE, Tool.SHAPE, Tool.TEXT)) Color(s.penColor) else MaterialTheme.colorScheme.onSurface)
         }
@@ -202,7 +205,7 @@ private fun SavedToolPicture(t: SavedTool, mirror: Boolean = false) {
     }
 }
 
-private fun savedName(t: SavedTool): String = listOfNotNull(t.bar?.label, t.state?.let(::sizeLabel)?.ifEmpty { null }).joinToString(" ")
+private fun savedName(t: SavedTool): String = listOfNotNull(t.state?.takeIf { it.tool == Tool.STICKER }?.let { stickerName(it.sticker) } ?: t.bar?.label, t.state?.let(::sizeLabel)?.ifEmpty { null }).joinToString(" ")
 
 /**
  * The small floating box of saved tools. Its first button folds it and, dragged, moves it along any edge of

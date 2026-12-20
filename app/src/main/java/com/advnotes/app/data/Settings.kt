@@ -50,6 +50,8 @@ enum class ProviderType(val label: String, val needsKey: Boolean, val needsBaseU
         }
 }
 
+const val DEFAULT_NAME = "Peter's Notes"
+
 data class AppSettings(
     val fingerMode: FingerMode = FingerMode.AUTO,
     val penButton: PenButtonAction = PenButtonAction.ERASER,
@@ -109,6 +111,10 @@ data class AppSettings(
     /** The edge My tools floats on (TOP, BOTTOM, LEFT, RIGHT) and how far along it, 0..1. */
     val myToolsEdge: String = "LEFT",
     val myToolsAt: Float = 0.45f,
+    /** What the app calls itself on the notebooks screen. */
+    val appName: String = DEFAULT_NAME,
+    /** Folders and notebooks as rows with their full names instead of pictures. */
+    val listView: Boolean = false,
 )
 
 /**
@@ -185,6 +191,8 @@ class SettingsStore(context: Context) {
         myToolsFolded = prefs.getBoolean("myToolsFolded", false),
         myToolsEdge = prefs.getString("myToolsEdge", null) ?: "LEFT",
         myToolsAt = prefs.getFloat("myToolsAt", 0.45f),
+        appName = prefs.getString("appName", null) ?: DEFAULT_NAME,
+        listView = prefs.getBoolean("listView", false),
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -225,6 +233,8 @@ class SettingsStore(context: Context) {
             .putBoolean("myToolsFolded", s.myToolsFolded)
             .putString("myToolsEdge", s.myToolsEdge)
             .putFloat("myToolsAt", s.myToolsAt)
+            .putString("appName", s.appName)
+            .putBoolean("listView", s.listView)
             .apply()
         _state.value = s
     }

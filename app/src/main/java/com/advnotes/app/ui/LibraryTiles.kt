@@ -94,7 +94,7 @@ internal class LibraryDrag {
 /** A folder or notebook in the grid: its picture, its name with a menu, and a line about it. Hold and drag to carry it. */
 @Composable
 internal fun LibraryTile(
-    id: String, title: String, info: String, modifier: Modifier, /** something is held over it */ target: Boolean, drag: LibraryDrag, /** what a drag carries */ carries: () -> Set<String>, onDrop: (String?) -> Unit, /** null: not choosing */ ticked: Boolean?, onClick: () -> Unit, onLong: () -> Unit,
+    id: String, title: String, info: String, modifier: Modifier, /** something is held over it */ target: Boolean, drag: LibraryDrag, /** what a drag carries */ carries: () -> Set<String>, onDrop: (String?) -> Unit, /** null: not choosing */ ticked: Boolean?, onClick: () -> Unit, onLong: () -> Unit, /** a line of a list, with room for the whole name */ row: Boolean = false,
     menu: @Composable (close: () -> Unit) -> Unit, picture: @Composable () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -104,8 +104,21 @@ internal fun LibraryTile(
     val longNow by rememberUpdatedState(onLong); val dropNow by rememberUpdatedState(onDrop)
     val carriesNow by rememberUpdatedState(carries); val titleNow by rememberUpdatedState(title)
     val grow by androidx.compose.animation.core.animateFloatAsState(if (target) 1.06f else 1f, label = "target")
-    Column(
-        modifier.graphicsLayer { scaleX = grow; scaleY = grow }.clip(RoundedCornerShape(14.dp)).background(if (target) cs.primary.copy(alpha = 0.25f) else Color.Transparent)
+    @Composable fun tick() {
+        if (ticked != null) Box(
+            Modifier.padding(6.dp).size(26.dp).background(if (ticked) cs.primary else cs.surfaceContainerHigh, CircleShape).border(1.5.dp, cs.primary, CircleShape), contentAlignment = Alignment.Center,
+        ) { if (ticked) Icon(L.Check, tr("Selected"), Modifier.size(16.dp), tint = cs.onPrimary) }
+    }
+    @Composable fun more(size: androidx.compose.ui.unit.Dp) {
+        if (ticked == null) Box {
+            Box(Modifier.size(size).clip(CircleShape).clickable { open = true }, contentAlignment = Alignment.Center) {
+                Icon(L.Down, tr("More about {0}", title), Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+            }
+            PanelMenu(open, { open = false }) { menu { open = false } }
+        }
+    }
+    val base =
+        modifier.graphicsLayer { scaleX = if (row) 1f else grow; scaleY = if (row) 1f else grow }.clip(RoundedCornerShape(14.dp)).background(if (target) cs.primary.copy(alpha = 0.25f) else Color.Transparent)
             .clickable(onClickLabel = tr("Open"), role = Role.Button, onClick = onClick)
             .semantics { onLongClick(tr("Select")) { onLong(); true } }
             .onGloballyPositioned { spot = it }
@@ -126,24 +139,20 @@ internal fun LibraryTile(
                     drag.at = hand
                 }
             }
-            .alpha(if (drag.keys.isNotEmpty() && id in drag.keys) 0.35f else 1f).padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+            .alpha(if (drag.keys.isNotEmpty() && id in drag.keys) 0.35f else 1f).padding(4.dp)
+    if (row) Row(base.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(34.dp, 42.dp)) { picture() }
+        Text(title, Modifier.weight(1f).padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyLarge)
+        Text(info, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Spacer(Modifier.width(8.dp)); tick(); more(38.dp)
+    } else Column(base, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.8f)) {
             picture()
-            if (ticked != null) Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).background(if (ticked) cs.primary else cs.surfaceContainerHigh, CircleShape).border(1.5.dp, cs.primary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { if (ticked) Icon(L.Check, tr("Selected"), Modifier.size(16.dp), tint = cs.onPrimary) }
+            Box(Modifier.align(Alignment.TopEnd)) { tick() }
         }
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-            if (ticked == null) Box {
-                Box(Modifier.size(24.dp).clip(CircleShape).clickable { open = true }, contentAlignment = Alignment.Center) {
-                    Icon(L.Down, tr("More about {0}", title), Modifier.size(16.dp), tint = cs.onSurfaceVariant)
-                }
-                PanelMenu(open, { open = false }) { menu { open = false } }
-            }
+            more(24.dp)
         }
         Text(info, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -151,10 +160,18 @@ internal fun LibraryTile(
 
 /** The first tile: a new notebook, a new folder, or something to import. */
 @Composable
-internal fun CreateTile(canFolder: Boolean, onNotebook: () -> Unit, onFolder: () -> Unit, onImport: () -> Unit) {
+internal fun CreateTile(row: Boolean, canFolder: Boolean, onNotebook: () -> Unit, onFolder: () -> Unit, onImport: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     var open by remember { mutableStateOf(false) }
-    Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    @Composable fun choices() = PanelMenu(open, { open = false }) {
+        PanelItem(tr("New notebook"), L.Notes) { open = false; onNotebook() }
+        if (canFolder) PanelItem(tr("New folder"), L.FolderPlus) { open = false; onFolder() }
+        PanelItem(tr("Import"), L.Import) { open = false; onImport() }
+    }
+    if (row) Row(Modifier.fillMaxWidth().padding(4.dp).clip(RoundedCornerShape(14.dp)).clickable { open = true }.semantics { contentDescription = tr("Create") }.padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(34.dp, 42.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) { Icon(L.Plus, null, Modifier.size(20.dp), tint = accent); choices() }
+        Text(tr("Create"), Modifier.padding(start = 16.dp), color = accent, style = MaterialTheme.typography.bodyLarge)
+    } else Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.14f)).clickable { open = true }
                 .semantics { contentDescription = tr("Create") },
@@ -165,11 +182,7 @@ internal fun CreateTile(canFolder: Boolean, onNotebook: () -> Unit, onFolder: ()
                     topLeft = Offset(1.dp.toPx(), 1.dp.toPx()), size = Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()))
             }
             Icon(L.Plus, null, Modifier.size(30.dp), tint = accent)
-            PanelMenu(open, { open = false }) {
-                PanelItem(tr("New notebook"), L.Notes) { open = false; onNotebook() }
-                if (canFolder) PanelItem(tr("New folder"), L.FolderPlus) { open = false; onFolder() }
-                PanelItem(tr("Import"), L.Import) { open = false; onImport() }
-            }
+            choices()
         }
         Text(tr("Create"), Modifier.padding(top = 10.dp), color = accent, style = MaterialTheme.typography.bodyMedium)
     }
@@ -243,7 +256,7 @@ internal fun FolderPickerDialog(tree: FolderTree, allowed: (String?) -> Boolean,
         title = { Text(tr("Move to a folder")) },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                item { line(tr("No folder (top level)"), null, 0, MaterialTheme.colorScheme.primary) }
+                item { line(tr("Home (no folder)"), null, 0, MaterialTheme.colorScheme.primary) }
                 items(all, key = { it.id }) { f -> line(f.name, f.id, tree.depth(f.id), MaterialTheme.colorScheme.onSurface) }
             }
         },

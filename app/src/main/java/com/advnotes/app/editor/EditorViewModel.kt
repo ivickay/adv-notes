@@ -166,7 +166,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val page = _ui.value.notebook?.pages?.firstOrNull { it.id == pageId } ?: return emptySet()
-        val ns = clip.strokes.map { it.translated(dx, dy).copy(id = com.advnotes.app.model.newId()) }
+        val ns = com.advnotes.app.ink.Stickers.fresh(clip.strokes.map { it.translated(dx, dy) })
         val nt = clip.texts.map { it.translated(dx, dy).copy(id = com.advnotes.app.model.newId()) }
         val ni = clip.images.map { it.translated(dx, dy).copy(id = com.advnotes.app.model.newId()) }
         val na = clip.audios.map { it.translated(dx, dy).copy(id = com.advnotes.app.model.newId()) }
