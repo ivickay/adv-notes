@@ -377,6 +377,27 @@ class UiSnapshots {
         snap("164_fraction")
     }
 
+    /** Tapping on where the back button was, while a screen is still fading out, must not close the one behind it as well. */
+    @Test fun impatientBack() {
+        runBlocking { AdvNotesApp.instance.repo.save(Notebook(title = "Twice")) }
+        fun hammer() {
+            rule.mainClock.autoAdvance = false
+            val back = androidx.compose.ui.test.hasContentDescription("Back")
+            repeat(8) { if (rule.onAllNodes(back).fetchSemanticsNodes().isNotEmpty()) rule.onAllNodes(back)[0].performClick(); rule.mainClock.advanceTimeBy(64) }
+            rule.mainClock.autoAdvance = true; settle()
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Create")).assertIsDisplayed()
+        }
+        rule.waitForIdle(); rule.onNodeWithText("Twice").performClick(); settle(); hammer()
+        rule.onNodeWithContentDescriptionCompat("Settings"); settle(); hammer()
+        rule.onNodeWithText("Trash").performClick(); settle(); hammer()
+        // And two quick taps open a notebook once.
+        rule.mainClock.autoAdvance = false
+        repeat(2) { rule.onNodeWithText("Twice").performClick(); rule.mainClock.advanceTimeBy(32) }
+        rule.mainClock.autoAdvance = true; settle()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Create")).assertIsDisplayed()
+    }
+
     /** The padlock on a selection locks it: no lasso, finger or eraser touches it until the padlock is tapped again. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun lockInPlace() {

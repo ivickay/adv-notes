@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -36,28 +37,32 @@ class MainActivity : ComponentActivity() {
             AdvNotesTheme {
                 Surface(Modifier.fillMaxSize()) {
                     val nav = rememberNavController()
+                    // A screen keeps taking taps while it fades out. Only the one in front may go back or open something,
+                    // or a second tap closes the library behind it too and leaves nothing on screen.
+                    fun back(from: NavBackStackEntry) { if (nav.currentBackStackEntry == from && nav.previousBackStackEntry != null) nav.popBackStack() }
+                    fun open(from: NavBackStackEntry, to: String) { if (nav.currentBackStackEntry == from) nav.navigate(to) }
                     NavHost(nav, startDestination = "library") {
-                        composable("library") {
+                        composable("library") { here ->
                             LibraryScreen(
-                                onOpen = { id -> nav.navigate("editor/$id") },
-                                onSettings = { nav.navigate("settings") },
-                                onTrash = { nav.navigate("trash") },
+                                onOpen = { id -> open(here, "editor/$id") },
+                                onSettings = { open(here, "settings") },
+                                onTrash = { open(here, "trash") },
                                 sharedFiles = sharedUris(intent),
                                 onShareConsumed = { intent = android.content.Intent() },
                             )
                         }
-                        composable("editor/{id}") { entry ->
+                        composable("editor/{id}") { here ->
                             com.advnotes.app.editor.WorkspaceScreen(
-                                openId = entry.arguments?.getString("id").orEmpty(),
-                                onLibrary = { nav.popBackStack() },
-                                onSettings = { nav.navigate("settings") },
+                                openId = here.arguments?.getString("id").orEmpty(),
+                                onLibrary = { back(here) },
+                                onSettings = { open(here, "settings") },
                             )
                         }
-                        composable("trash") { com.advnotes.app.ui.TrashScreen(onBack = { nav.popBackStack() }) }
-                        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(it) }) }
-                        composable("dev/logs") { com.advnotes.app.ui.DevLogsScreen(onBack = { nav.popBackStack() }) }
-                        composable("dev/python") { com.advnotes.app.ui.PythonConsoleScreen(onBack = { nav.popBackStack() }) }
-                        composable("dev/mcp") { com.advnotes.app.ui.McpInspectorScreen(onBack = { nav.popBackStack() }) }
+                        composable("trash") { here -> com.advnotes.app.ui.TrashScreen(onBack = { back(here) }) }
+                        composable("settings") { here -> SettingsScreen(onBack = { back(here) }, onOpen = { open(here, it) }) }
+                        composable("dev/logs") { here -> com.advnotes.app.ui.DevLogsScreen(onBack = { back(here) }) }
+                        composable("dev/python") { here -> com.advnotes.app.ui.PythonConsoleScreen(onBack = { back(here) }) }
+                        composable("dev/mcp") { here -> com.advnotes.app.ui.McpInspectorScreen(onBack = { back(here) }) }
                     }
                 }
             }
