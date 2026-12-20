@@ -25,6 +25,7 @@ import kotlin.math.sqrt
 /**
  * Reads StarNote's `.note` files (the format of Boox/Onyx notes): a single exported note or a backup of many.
  *
+ * A file holds notes as directories, or, exported several at once, as whole `.note` files of their own.
  * Each note has its own directory in the ZIP. `note/pb/note_info` names it, its pages and its folder;
  * `shape/<page>#….zip` lists what is on a page (protobuf, one message per item) and `point/<page>/…#points` holds the
  * pen points. Pen strokes become editable ink with their pressure, shapes become our shapes, and typed text, pictures,
@@ -32,14 +33,18 @@ import kotlin.math.sqrt
  * shows them; https://github.com/nrontsis/boox-note-optimizer documents most of the container.
  */
 class StarNotes(file: File) : AutoCloseable {
-    class Note(val id: String, val title: String, val folder: String?, val modified: Long, val created: Long, internal val root: String, internal val pages: List<String>, internal val detached: Set<String>)
+    class Note(val id: String, val title: String, val folder: String?, val modified: Long, val created: Long, internal val from: StarNotes, internal val root: String, internal val pages: List<String>, internal val detached: Set<String>)
     class Dir(val id: String, val name: String, val parent: String?, val color: Int)
 
     private val zip = ZipFile(file)
     private val names = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+    /** The notes of a file of files, unpacked next to it until this is closed. */
+    private val inner = ArrayList<Pair<File, StarNotes>>()
     val notes: List<Note>
     /** Folders by StarNote's own id. A single exported note only names the one it is in. */
     val folders: Map<String, Dir>
+    /** Files in here that couldn't be opened. */
+    val unreadable = ArrayList<String>()
 
     init {
         val found = LinkedHashMap<String, Note>(); val dirs = LinkedHashMap<String, Dir>()
@@ -49,22 +54,43 @@ class StarNotes(file: File) : AutoCloseable {
             val id = m.text(1) ?: continue
             val pages = m.text(20)?.let(::pageList).orEmpty()
             if (pages.isEmpty()) {
-                if (m.text(20) == null) dirs[id] = Dir(id, m.text(6).orEmpty().trim(), m.text(4)?.ifBlank { null },
-                    (runCatching { JSONObject(m.text(46)!!).getInt("color") }.getOrDefault(0xFF3F7BE0.toInt())) or 0xFF000000.toInt())
+                // Folders are listed like notes, without what only a note has.
+                if (m.int(8) != 1) dirs[id] = Dir(id, m.text(6).orEmpty().trim(), m.text(4)?.ifBlank { null },
+                    folderColor(m))
                 continue
             }
             val root = if (name.endsWith("note_tree")) name.removeSuffix("note_tree") + "$id/" else name.removeSuffix("note/pb/note_info")
             if (id in found || names.none { it.startsWith(root) }) continue
             // Exports put the time into the name.
             val title = m.text(6).orEmpty().replace(Regex("""_\d{4}-\d\d-\d\d_\d\d_\d\d_\d\d$"""), "").trim()
-            found[id] = Note(id, title, m.text(4)?.ifBlank { null }, m.long(3), m.long(2), root, pages, m.text(44)?.let(::pageList).orEmpty().toSet())
+            found[id] = Note(id, title, m.text(4)?.ifBlank { null }, m.long(3), m.long(2), this, root, pages, m.text(44)?.let(::pageList).orEmpty().toSet())
         }
+        for (n in names) if (n.endsWith(".note", true)) {
+            val f = File.createTempFile("star", null, file.absoluteFile.parentFile)
+            try { zip.getInputStream(zip.getEntry(n)).use { i -> f.outputStream().use { i.copyTo(it) } }; inner += f to StarNotes(f) }
+            catch (e: Exception) { f.delete(); unreadable += n.substringAfterLast('/') }
+        }
+        for ((_, b) in inner) { b.notes.forEach { n -> if ((found[n.id]?.modified ?: -1) < n.modified) found[n.id] = n }; dirs.putAll(b.folders.filterKeys { it !in dirs }) }
+        // Beside the notes there may be lists of all folders.
+        if (inner.isNotEmpty()) for (n in names) if (!n.endsWith(".note", true) && zip.getEntry(n).size in 1..5_000_000) runCatching { gather(Proto(zip.getInputStream(zip.getEntry(n)).use { it.readBytes() }), dirs, 0) }
         notes = found.values.toList(); folders = dirs
     }
 
     private fun pageList(json: String): List<String> = runCatching { JSONObject(json).getJSONArray("pageNameList").let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList())
 
-    override fun close() = zip.close()
+    private fun folderColor(m: Proto) = (runCatching { JSONObject(m.text(46)!!).getInt("color") }.getOrDefault(0xFF3F7BE0.toInt())) or 0xFF000000.toInt()
+
+    /** Anything in [m] that looks like a folder: an id, a name and a colour, and no pages. */
+    private fun gather(m: Proto, into: MutableMap<String, Dir>, depth: Int) {
+        val id = runCatching { m.text(1) }.getOrNull(); val name = m.text(6)
+        if (id != null && id.length in 32..36 && !name.isNullOrBlank() && m.text(46)?.contains("color") == true && m.int(8) != 1 && m.text(20)?.let(::pageList).orEmpty().isEmpty()) {
+            if (id !in into) into[id] = Dir(id, name.trim(), m.text(4)?.ifBlank { null }, folderColor(m))
+            return
+        }
+        if (depth < 4) m.messages().forEach { gather(it, into, depth + 1) }
+    }
+
+    override fun close() { inner.forEach { (f, b) -> runCatching { b.close() }; f.delete() }; zip.close() }
 
     // ---- one note ---------------------------------------------------------------------------
 
@@ -181,6 +207,11 @@ class StarNotes(file: File) : AutoCloseable {
                     if (name == null) warnings += "A picture is missing from the file." else put.picture(name, box, mat)
                 }
                 SHAPE -> put.shape(JSONObject(JSONObject(m.text(20)!!).getString("featureCollection")), mat, color, width * grow, m.text(20)!!, box)
+                EXCERPT -> {
+                    // A part of a PDF page that was marked: a frame in its colour.
+                    val e = JSONObject(JSONObject(m.text(24)!!).getJSONObject("a").getString("KEY_EXCERPT_INFO")); val l = e.getJSONArray("rectList")
+                    for (i in 0 until l.length()) put.frame(rect(l.getJSONObject(i).toString()), e.getInt("color") or 0xFF000000.toInt())
+                }
                 TABLE -> put.table(JSONObject(JSONObject(m.text(24)!!).getJSONObject("a").getString("KEY_TABLE_INFO")), box, color, width * grow)
                 REFERENCE -> {
                     // The rest of something that hangs over the edge of another page.
@@ -247,6 +278,12 @@ class StarNotes(file: File) : AutoCloseable {
                             val o = ShapeFactory.ellipse((xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2, (xs.max() - xs.min()) / 2, (ys.max() - ys.min()) / 2)
                             line(FloatArray(o.size) { j -> if (j % 2 == 0) x(m, o[j], o[j + 1]) else y(m, o[j - 1], o[j]) }, color, width)
                         }
+                        "wave" in sub && e == 4 -> {
+                            val len = hypot(p[2] - p[0], p[3] - p[1]).coerceAtLeast(1f); val ux = (p[2] - p[0]) / len; val uy = (p[3] - p[1]) / len
+                            val n = (len / 1.2f).toInt().coerceIn(2, 2000); val turns = Math.round(len / (27 * k)).coerceAtLeast(1)
+                            line(FloatArray((n + 1) * 2) { j -> val q = (j / 2) / n.toFloat(); val a = 6.5f * k * kotlin.math.sin(q * turns * 2 * Math.PI).toFloat()
+                                if (j % 2 == 0) p[0] + ux * len * q - uy * a else p[1] + uy * len * q + ux * a }, color, width)
+                        }
                         kind == "DirectionLine" -> ShapeFactory.arrow(p[0], p[1], p[e - 2], p[e - 1]).forEach { line(it, color, width) }
                         kind == "BidirectionalLine" -> { ShapeFactory.arrow(p[0], p[1], p[e - 2], p[e - 1]).forEach { line(it, color, width) }; line(ShapeFactory.arrow(p[e - 2], p[e - 1], p[0], p[1])[1], color, width) }
                         else -> line(if (r.size > 12) p else ShapeFactory.poly(p), color, width)
@@ -274,6 +311,11 @@ class StarNotes(file: File) : AutoCloseable {
             val xs = edges("colWidths", (b[0] - x0) * k, (b[2] - x0) * k); val ys = edges("rowHeights", (b[1] - y0) * k, (b[3] - y0) * k)
             for (x in xs) line(ShapeFactory.poly(floatArrayOf(x, ys.first(), x, ys.last())), color, width)
             for (y in ys) line(ShapeFactory.poly(floatArrayOf(xs.first(), y, xs.last(), y)), color, width)
+        }
+
+        fun frame(b: FloatArray, color: Int) {
+            val l = (b[0] - x0) * k; val t = (b[1] - y0) * k; val r = (b[2] - x0) * k; val m = (b[3] - y0) * k
+            line(ShapeFactory.poly(floatArrayOf(l, t, r, t, r, m, l, m, l, t)), color, 5f)
         }
 
         fun picture(name: String, b: FloatArray, m: FloatArray) {
@@ -311,6 +353,7 @@ class StarNotes(file: File) : AutoCloseable {
 
     /** The note as a notebook with id [notebookId]; its files are written to where [asset] says. Also what couldn't be read. */
     fun read(note: Note, notebookId: String, asset: (String) -> File): Pair<Notebook, List<String>> {
+        if (note.from !== this) return note.from.read(note, notebookId, asset)
         val r = Reader(note, asset)
         val pages = note.pages.mapNotNull { r.page(it) }.ifEmpty { listOf(Page()) }
         val paper = pages.filter { it.background == null }.groupingBy { it.paper }.eachCount().maxByOrNull { it.value }?.key ?: PaperStyle.PLAIN
@@ -321,9 +364,9 @@ class StarNotes(file: File) : AutoCloseable {
 
     companion object {
         private const val TEXT = 16; private const val PICTURE = 19; private const val HIGHLIGHTER = 15; private const val SHAPE = 40
-        private const val REFERENCE = 2000; private const val TABLE = 406657105
+        private const val REFERENCE = 2000; private const val TABLE = 406657105; private const val EXCERPT = 41
 
-        fun isStarNote(z: ZipFile) = z.entries().asSequence().any { it.name.endsWith("note/pb/note_info") || it.name.substringAfterLast('/') == "note_tree" }
+        fun isStarNote(z: ZipFile) = z.entries().asSequence().any { it.name.endsWith("note/pb/note_info") || it.name.substringAfterLast('/') == "note_tree" || it.name.endsWith(".note", true) }
 
         private fun rect(json: String?): FloatArray = runCatching { JSONObject(json!!).let { o ->
             val l = o.getDouble("left").toFloat(); val r = o.getDouble("right").toFloat(); val t = o.getDouble("top").toFloat(); val b = o.getDouble("bottom").toFloat()
@@ -369,6 +412,8 @@ class StarNotes(file: File) : AutoCloseable {
                 fields.getOrPut(f) { ArrayList(1) } += v
             }
         }
+        /** The fields that are messages themselves. */
+        fun messages(): List<Proto> = fields.values.flatten().mapNotNull { (it as? ByteArray)?.takeIf { b -> b.size > 4 }?.let { b -> runCatching { Proto(b) }.getOrNull() } }
         fun all(f: Int): List<Any> = fields[f].orEmpty()
         fun text(f: Int): String? = (fields[f]?.last() as? ByteArray)?.decodeToString()
         fun long(f: Int): Long = fields[f]?.last() as? Long ?: 0L

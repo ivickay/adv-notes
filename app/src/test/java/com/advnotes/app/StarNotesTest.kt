@@ -110,6 +110,19 @@ class StarNotesTest {
         assertEquals(0xFFFF0000.toInt(), bmp.getPixel(bmp.width * 50 / 560, bmp.width * 50 / 560)); assertEquals(0xFFFFFFFF.toInt(), bmp.getPixel(bmp.width / 2, bmp.width * 40 / 560))
     }
 
+    /** Several notes exported at once are files in a file, with the folders listed beside them. */
+    @Test fun filesInAFile() = runBlocking {
+        val app = AdvNotesApp.instance
+        app.repo.updateFolders { emptyList() }
+        val top = "f".repeat(32); val sub = "e".repeat(32)
+        fun single(n: String) = zip(note(n) + ("$n/note/pb/note_info" to msg(1 to info(n, n, sub, "\"p1\"")) + msg(1 to (folder(sub, "Tutorials", top) + msg(20 to """{"pageNameList":[]}""")))))
+        val r = app.importer.importShared(listOf(file("many", mapOf("a.note" to single("n1"), "b.note" to single("n2"), "broken.note" to ByteArray(9), "extraInfo" to byteArrayOf(1), "userData/note/pb/z" to msg(5 to msg(1 to folder(top, "Year 3")))))))
+        assertEquals(1, r.errors.size)
+        assertEquals(listOf("n1", "n2"), r.notebooks.map { it.notebook.title }.sorted())
+        val f = app.repo.folders.value.first { it.id == r.notebooks[0].notebook.folder }
+        assertEquals("Tutorials", f.name); assertEquals("Year 3", app.repo.folders.value.first { it.id == f.parent }.name)
+    }
+
     /** A backup brings the whole tree of folders, and the newest of a note that is there twice; folders are not made twice. */
     @Test fun backupWithFolders() = runBlocking {
         val app = AdvNotesApp.instance

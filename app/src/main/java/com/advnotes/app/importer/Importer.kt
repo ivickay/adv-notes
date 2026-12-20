@@ -63,7 +63,7 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
         // Its first entries already tell, without copying hundreds of megabytes.
         runCatching {
             context.contentResolver.openInputStream(uri)!!.buffered().use { i -> java.util.zip.ZipInputStream(i).use { z ->
-                generateSequence { z.nextEntry }.take(400).any { e -> e.name.let { n -> n.endsWith("note_tree") || n.contains("/note/pb/") || n.contains("/virtual/doc/") || n.endsWith("#points") } }
+                generateSequence { z.nextEntry }.take(400).any { e -> e.name.let { n -> n.endsWith("note_tree") || n.endsWith(".note", true) || n.contains("/note/pb/") || n.contains("/virtual/doc/") || n.endsWith("#points") } }
             } }
         }.getOrDefault(false)
     }
@@ -73,10 +73,11 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
      * needed). When a note comes more than once, the newest is taken.
      */
     private suspend fun importStarNotes(uris: List<Uri>, into: String?, done: MutableList<Result>, errors: MutableList<String>) = withContext(Dispatchers.IO) {
-        val files = ArrayList<File>()
+        val files = ArrayList<File>(); val open = ArrayList<StarNotes>()
         try {
-            val open = uris.mapNotNull { u -> runCatching { StarNotes(copyToTemp(u).file.also { files += it }) }.onFailure { errors += (displayName(u) ?: "A file") + ": " + (it.message ?: "import failed") }.getOrNull() }
+            uris.mapNotNullTo(open) { u -> runCatching { StarNotes(copyToTemp(u).file.also { files += it }) }.onFailure { errors += (displayName(u) ?: "A file") + ": " + (it.message ?: "import failed") }.getOrNull() }
             val all = open.flatMap { b -> b.notes.map { b to it } }.groupBy { it.second.id }.map { (_, l) -> l.maxBy { it.second.modified } }
+            open.forEach { b -> b.unreadable.forEach { errors += "$it: couldn't be read" } }
             if (all.isEmpty() && errors.isEmpty()) errors += "No notes were found in this file."
             val dirs = HashMap<String, StarNotes.Dir>().apply { open.forEach { putAll(it.folders) } }
             val placed = HashMap<String, String?>()
@@ -101,8 +102,7 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Throwable) { errors += n.title + ": " + (e.message ?: "import failed") }
             }
-            open.forEach { it.close() }
-        } finally { progress.value = null; files.forEach { it.delete() } }
+        } finally { open.forEach { runCatching { it.close() } }; progress.value = null; files.forEach { it.delete() } }
     }
 
     suspend fun importShared(uris: List<Uri>, pdf: PdfImportOptions? = null, into: String? = null): SharedResult {
