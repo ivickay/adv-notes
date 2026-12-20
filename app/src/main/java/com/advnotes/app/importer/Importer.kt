@@ -63,7 +63,7 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
         // Its first entries already tell, without copying hundreds of megabytes.
         runCatching {
             context.contentResolver.openInputStream(uri)!!.buffered().use { i -> java.util.zip.ZipInputStream(i).use { z ->
-                generateSequence { z.nextEntry }.take(400).any { e -> e.name.let { n -> n.endsWith("note_tree") || n.endsWith(".note", true) || n.contains("/note/pb/") || n.contains("/virtual/doc/") || n.endsWith("#points") } }
+                generateSequence { z.nextEntry }.take(400).any { e -> e.name.let { n -> n.endsWith("note_tree") || (n.endsWith(".note", true) && StarNotes.isZip(z)) || n.contains("/note/pb/") || n.contains("/virtual/doc/") || n.endsWith("#points") } }
             } }
         }.getOrDefault(false)
     }

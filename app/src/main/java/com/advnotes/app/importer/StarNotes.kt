@@ -366,7 +366,10 @@ class StarNotes(file: File) : AutoCloseable {
         private const val TEXT = 16; private const val PICTURE = 19; private const val HIGHLIGHTER = 15; private const val SHAPE = 40
         private const val REFERENCE = 2000; private const val TABLE = 406657105; private const val EXCERPT = 41
 
-        fun isStarNote(z: ZipFile) = z.entries().asSequence().any { it.name.endsWith("note/pb/note_info") || it.name.substringAfterLast('/') == "note_tree" || it.name.endsWith(".note", true) }
+        fun isStarNote(z: ZipFile) = z.entries().asSequence().any { it.name.endsWith("note/pb/note_info") || it.name.substringAfterLast('/') == "note_tree" || (it.name.endsWith(".note", true) && z.getInputStream(it).use(::isZip)) }
+
+        /** Whether [i] starts like a ZIP: Samsung's files have a `note.note` too, which is something else. */
+        fun isZip(i: java.io.InputStream) = i.read() == 0x50 && i.read() == 0x4B
 
         private fun rect(json: String?): FloatArray = runCatching { JSONObject(json!!).let { o ->
             val l = o.getDouble("left").toFloat(); val r = o.getDouble("right").toFloat(); val t = o.getDouble("top").toFloat(); val b = o.getDouble("bottom").toFloat()
