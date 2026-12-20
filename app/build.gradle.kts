@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -81,7 +83,7 @@ android {
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
                 events("started", "failed")   // a test that hangs can be told from the log
             }
-            it.timeout.set(java.time.Duration.ofMinutes(12))
+            it.timeout.set(Duration.ofMinutes(12))
         }
     }
     packaging {
