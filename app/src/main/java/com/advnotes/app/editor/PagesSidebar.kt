@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.L
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -34,15 +35,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
@@ -137,15 +129,15 @@ fun PagesSidebar(
                     maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (selecting) {
                     IconButton(onClick = { confirmDelete = picked }, Modifier.size(40.dp), enabled = picked.isNotEmpty() && !nb.lockPages) {
-                        Icon(Icons.Default.Delete, tr("Delete selected pages"))
+                        Icon(L.Delete, tr("Delete selected pages"))
                     }
                     IconButton(onClick = { selecting = false; picked = emptySet() }, Modifier.size(40.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Default.Check, tr("Done"))
+                        Icon(L.Check, tr("Done"))
                     }
                 } else if (!nb.lockPages) IconButton(onClick = { selecting = true }, Modifier.size(40.dp)) {
-                    Icon(androidx.compose.material.icons.Icons.Default.Checklist, tr("Select"))
+                    Icon(L.Checklist, tr("Select"))
                 }
-                IconButton(onClick = onClose, Modifier.size(40.dp)) { Icon(Icons.Default.Close, tr("Close pages")) }
+                IconButton(onClick = onClose, Modifier.size(40.dp)) { Icon(L.Close, tr("Close pages")) }
             }
             LazyRow(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { FilterChip(filter == null, { filter = null }, label = { Text(tr("All")) }) }
@@ -258,7 +250,7 @@ private fun PageItem(
                 Modifier.align(Alignment.TopEnd).padding(3.dp).size(30.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape),
             ) {
                 Icon(
-                    if (groups.isNotEmpty()) Icons.Default.Star else Icons.Default.StarBorder,
+                    if (groups.isNotEmpty()) L.Star else L.StarBorder,
                     if (groups.isNotEmpty()) tr("Edit bookmark groups") else tr("Bookmark page"),
                     Modifier.size(18.dp),
                     tint = groups.firstOrNull()?.let { Color(it.color).copy(alpha = 1f) }?.takeIf { groups.isNotEmpty() } ?: Color.White,
@@ -267,14 +259,14 @@ private fun PageItem(
             if (picked != null) {
                 if (picked) Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
                 Icon(
-                    if (picked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null,
+                    if (picked) L.CheckCircle else L.RadioButtonUnchecked, null,
                     Modifier.align(Alignment.TopStart).padding(5.dp).size(24.dp).background(Color.White, CircleShape),
                     tint = if (picked) MaterialTheme.colorScheme.primary else Color.Gray,
                 )
             } else if (onDelete != null) IconButton(
                 onClick = onDelete,
                 Modifier.align(Alignment.TopStart).padding(3.dp).size(30.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape),
-            ) { Icon(Icons.Default.Delete, tr("Delete page {0}", index + 1), Modifier.size(18.dp), tint = Color.White) }
+            ) { Icon(L.Delete, tr("Delete page {0}", index + 1), Modifier.size(18.dp), tint = Color.White) }
             if (groups.isNotEmpty()) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
                 .semantics { contentDescription = tr("Bookmarked in: {0}", groups.joinToString(", ") { it.name }) }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 groups.forEach { g -> Box(Modifier.size(9.dp).background(Color(g.color), CircleShape).border(1.dp, Color.White, CircleShape)) }

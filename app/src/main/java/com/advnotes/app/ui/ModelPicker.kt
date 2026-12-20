@@ -20,13 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -110,7 +103,7 @@ fun ModelPicker(p: ProviderType, st: SettingsStore) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Default.UnfoldMore, tr("Choose model"))
+            else Icon(L.UnfoldMore, tr("Choose model"))
         }
     }
     when {
@@ -190,13 +183,13 @@ private fun ModelDialog(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = onReload) { Icon(Icons.Default.Refresh, tr("Reload list")) }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, tr("Close")) }
+                    IconButton(onClick = onReload) { Icon(L.Refresh, tr("Reload list")) }
+                    IconButton(onClick = onDismiss) { Icon(L.Close, tr("Close")) }
                 }
                 OutlinedTextField(
                     query, { query = it }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    leadingIcon = { Icon(L.Search, null) },
                     placeholder = { Text(tr("Search, or type a model id")) },
                     shape = RoundedCornerShape(16.dp),
                 )
@@ -205,7 +198,7 @@ private fun ModelDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (knowsVision) FilterChip(visionOnly, { visionOnly = !visionOnly }, label = { Text(tr("Reads images")) },
-                        leadingIcon = { Icon(Icons.Default.Image, null, Modifier.size(18.dp)) })
+                        leadingIcon = { Icon(L.Image, null, Modifier.size(18.dp)) })
                     if (knowsPrice) FilterChip(freeOnly, { freeOnly = !freeOnly }, label = { Text(tr("Free")) })
                     ModelSort.entries.filter { it != ModelSort.CHEAPEST || knowsPrice }.forEach { so ->
                         FilterChip(sort == so, { sort = so }, label = { Text(so.label) })
@@ -252,6 +245,6 @@ private fun ModelRow(m: ModelInfo, selected: Boolean, onClick: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             ModelFacts(m)
         }
-        if (selected) Icon(Icons.Default.Check, tr("Selected"), tint = MaterialTheme.colorScheme.primary)
+        if (selected) Icon(L.Check, tr("Selected"), tint = MaterialTheme.colorScheme.primary)
     }
 }

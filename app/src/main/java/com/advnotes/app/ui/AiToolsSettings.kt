@@ -26,11 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -156,7 +151,7 @@ fun AiToolsSection() {
             }
             if (st is McpHub.State.Connecting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Switch(cfg.enabled, { McpHub.setEnabled(cfg.id, it) }, Modifier.semantics { contentDescription = tr("Enable {0}", cfg.name) })
-            IconButton(onClick = { McpHub.remove(cfg.id) }) { Icon(Icons.Default.Delete, tr("Remove {0}", cfg.name)) }
+            IconButton(onClick = { McpHub.remove(cfg.id) }) { Icon(L.Delete, tr("Remove {0}", cfg.name)) }
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -252,7 +247,7 @@ private fun McpStoreDialog(installed: Set<String>, onDismiss: () -> Unit, onPick
 @Composable
 private fun DevScaffold(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     Scaffold(topBar = {
-        TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
+        TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = onBack) { Icon(L.ArrowBack, tr("Back")) } },
             actions = { actions() })
     }) { pad ->
         // Edge-to-edge: make room for the keyboard ourselves, so the console's input stays above it.
@@ -267,7 +262,7 @@ fun DevLogsScreen(onBack: () -> Unit) {
     var tab by remember { mutableStateOf("ai") }
     val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
     DevScaffold(tr("Logs"), onBack, actions = {
-        IconButton(onClick = { DevLog.clear(); com.advnotes.app.ai.LlamaLog.clear() }) { Icon(Icons.Default.Delete, tr("Clear")) }
+        IconButton(onClick = { DevLog.clear(); com.advnotes.app.ai.LlamaLog.clear() }) { Icon(L.Delete, tr("Clear")) }
     }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -300,7 +295,7 @@ fun PythonConsoleScreen(onBack: () -> Unit) {
     var history by remember { mutableStateOf<List<Pair<String, PyResult>>>(emptyList()) }
     var running by remember { mutableStateOf(false) }
     DevScaffold(tr("Python console"), onBack, actions = {
-        IconButton(onClick = { PythonRuntime.restart(); history = emptyList() }) { Icon(Icons.Default.Refresh, tr("Restart Python")) }
+        IconButton(onClick = { PythonRuntime.restart(); history = emptyList() }) { Icon(L.Refresh, tr("Restart Python")) }
     }) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -335,7 +330,7 @@ fun PythonConsoleScreen(onBack: () -> Unit) {
                         val r = runCatching { PythonRuntime.run(c) }.getOrElse { PyResult("", "", null, it.message ?: it.toString(), emptyList()) }
                         history = history + (c to r); running = false
                     }
-                }) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(tr("Run")) }
+                }) { Icon(L.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(tr("Run")) }
                 if (running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
         }

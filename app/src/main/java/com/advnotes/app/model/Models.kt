@@ -216,6 +216,8 @@ data class Notebook(
     /** Named groups that pages can be bookmarked into (shown in the page sidebar). */
     val groups: List<PageGroup> = emptyList(),
     val bookmarks: List<PageBookmark> = emptyList(),
+    /** The [Folder] it is in; null (or a folder that no longer exists) is the top level. */
+    val folder: String? = null,
 )
 
 const val TRASH_DAYS = 30
@@ -244,9 +246,10 @@ data class NotebookSummary(
     val pageCount: Int,
     val updatedAt: Long,
     val trashedAt: Long? = null,
+    val folder: String? = null,
 )
 
-fun Notebook.summary() = NotebookSummary(id, title, paper, paperColor, cover, pages.size, updatedAt, trashedAt)
+fun Notebook.summary() = NotebookSummary(id, title, paper, paperColor, cover, pages.size, updatedAt, trashedAt, folder)
 
 /** Names of the files in the notebook's asset folder that its pages use (imported pages, pictures, recordings). */
 fun Notebook.assetNames(): List<String> =

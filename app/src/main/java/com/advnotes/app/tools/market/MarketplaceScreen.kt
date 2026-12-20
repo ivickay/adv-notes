@@ -1,5 +1,6 @@
 package com.advnotes.app.tools.market
 
+import com.advnotes.app.ui.L
 import com.advnotes.app.i18n.tr
 
 import androidx.compose.foundation.layout.Arrangement
@@ -17,11 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,8 +93,8 @@ fun MarketplaceScreen(onBack: () -> Unit, onOpen: ((String) -> Unit)? = null) {
         topBar = {
             TopAppBar(
                 title = { Text(tr("Tool marketplace")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
-                actions = { IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, tr("Refresh")) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(L.ArrowBack, tr("Back")) } },
+                actions = { IconButton(onClick = { refresh++ }) { Icon(L.Refresh, tr("Refresh")) } },
             )
         },
     ) { pad ->
@@ -106,7 +102,7 @@ fun MarketplaceScreen(onBack: () -> Unit, onOpen: ((String) -> Unit)? = null) {
             when (val l = load) {
                 Load.Loading -> CircularProgressIndicator(Modifier.padding(48.dp))
                 is Load.Failed -> Column(Modifier.padding(32.dp).widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.CloudOff, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(L.CloudOff, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.size(12.dp))
                     Text(l.message, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                     Text(
@@ -131,7 +127,7 @@ fun MarketplaceScreen(onBack: () -> Unit, onOpen: ((String) -> Unit)? = null) {
                             TextField(
                                 query, { query = it }, Modifier.fillMaxWidth(),
                                 placeholder = { Text(tr("Search tools")) },
-                                leadingIcon = { Icon(Icons.Default.Search, null) },
+                                leadingIcon = { Icon(L.Search, null) },
                                 singleLine = true, shape = RoundedCornerShape(28.dp),
                                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                             )

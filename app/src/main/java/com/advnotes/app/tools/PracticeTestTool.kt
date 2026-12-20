@@ -1,5 +1,6 @@
 package com.advnotes.app.tools
 
+import com.advnotes.app.ui.L
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,8 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -65,7 +64,7 @@ object PracticeTestTool : NotebookTool {
     override val requiresAi = true
     override val name get() = tr("Practice test")
     override val description get() = tr("Makes a test from your notes for the next exam, puts it on a page and marks your handwritten answers")
-    override val icon = Icons.Default.Quiz
+    override val icon = L.Quiz
 
     @Serializable data class Q(val q: String, val answer: String = "", val points: Int = 1, val kind: String = "short")
     @Serializable data class Result(val n: Int, val points: Double, val max: Double, val feedback: String = "")

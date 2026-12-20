@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.L
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,13 +10,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -113,9 +111,9 @@ fun LinksButton(page: Page, notebook: Notebook, onGo: (notebookId: String, pageI
     var open by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         IconButton({ open = true }) {
-            BadgedBox(badge = { if (back.isNotEmpty()) Badge { Text("${back.size}") } }) { Icon(Icons.Default.Link, tr("Links")) }
+            BadgedBox(badge = { if (back.isNotEmpty()) Badge { Text("${back.size}") } }) { Icon(L.Link, tr("Links")) }
         }
-        DropdownMenu(open, { open = false }) {
+        PanelMenu(open, { open = false }) {
             if (back.isNotEmpty()) {
                 Text(tr("Linked from"), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -134,7 +132,7 @@ fun LinksButton(page: Page, notebook: Notebook, onGo: (notebookId: String, pageI
                     DropdownMenuItem(
                         text = { Text("🔗 " + l.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         onClick = { open = false; onGo(l.notebookId, l.pageId) },
-                        trailingIcon = { IconButton({ onRemove(l) }) { Icon(Icons.Default.Close, tr("Remove link")) } },
+                        trailingIcon = { IconButton({ onRemove(l) }) { Icon(L.Close, tr("Remove link")) } },
                     )
                 }
             }

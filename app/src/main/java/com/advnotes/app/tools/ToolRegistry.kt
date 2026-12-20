@@ -1,18 +1,8 @@
 package com.advnotes.app.tools
 
+import com.advnotes.app.ui.L
 import android.content.Context
 import android.net.Uri
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Functions
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.advnotes.app.data.AppJson
 import com.advnotes.app.tools.market.Marketplace
@@ -131,16 +121,16 @@ class ToolRegistry(private val context: Context, private val builtins: List<Note
 
     companion object {
         fun iconFor(name: String): ImageVector = when (name.lowercase()) {
-            "calculate", "calculator" -> Icons.Default.Calculate
-            "book", "pdf", "reader", "menu_book" -> Icons.AutoMirrored.Filled.MenuBook
-            "chat", "ai" -> Icons.AutoMirrored.Filled.Chat
-            "science", "chemistry", "lab" -> Icons.Default.Science
-            "functions", "math", "graph" -> Icons.Default.Functions
-            "translate", "language" -> Icons.Default.Translate
-            "timer", "clock" -> Icons.Default.Timer
-            "calendar", "schedule", "timetable", "event" -> Icons.Default.CalendarMonth
-            "map" -> Icons.Default.Map
-            else -> Icons.Default.Extension
+            "calculate", "calculator" -> L.Calculate
+            "book", "pdf", "reader", "menu_book" -> L.MenuBook
+            "chat", "ai" -> L.Chat
+            "science", "chemistry", "lab" -> L.Science
+            "functions", "math", "graph" -> L.Functions
+            "translate", "language" -> L.Translate
+            "timer", "clock" -> L.Timer
+            "calendar", "schedule", "timetable", "event" -> L.CalendarMonth
+            "map" -> L.Map
+            else -> L.Extension
         }
     }
 }

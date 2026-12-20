@@ -80,8 +80,8 @@ data class AppSettings(
     val themeSeed: Int = 0,
     /** App font: see ui/Theme.kt APP_FONTS. */
     val appFont: String = "SYSTEM",
-    /** Key of an editor theme (ui/EditorThemes.kt) or "" for the palette above. */
-    val editorTheme: String = "",
+    /** Key of a theme (ui/AppThemes.kt, or a code editor's in ui/EditorThemes.kt); "" for the palette above. */
+    val editorTheme: String = "ocean",
     /** The AI may run Python on the device (built-in MCP server). */
     val pythonTool: Boolean = true,
     /** Shows logs, the Python console, the MCP inspector and tool-call details. */
@@ -168,7 +168,8 @@ class SettingsStore(context: Context) {
         themeMode = prefs.getString("themeMode", null) ?: "SYSTEM",
         themeSeed = prefs.getInt("themeSeed", 0),
         appFont = prefs.getString("appFont", null) ?: "SYSTEM",
-        editorTheme = prefs.getString("editorTheme", null) ?: "",
+        // A new key: everyone starts with the new look once.
+        editorTheme = prefs.getString("theme2", null) ?: "ocean",
         pythonTool = prefs.getBoolean("pythonTool", true),
         developerMode = prefs.getBoolean("developerMode", false),
         pdfPaper = prefs.getString("pdfPaper", null) ?: "NARROW_GRID",
@@ -208,7 +209,7 @@ class SettingsStore(context: Context) {
             .putString("themeMode", s.themeMode)
             .putInt("themeSeed", s.themeSeed)
             .putString("appFont", s.appFont)
-            .putString("editorTheme", s.editorTheme)
+            .putString("theme2", s.editorTheme)
             .putBoolean("pythonTool", s.pythonTool)
             .putBoolean("developerMode", s.developerMode)
             .putString("pdfPaper", s.pdfPaper)

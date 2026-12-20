@@ -52,6 +52,44 @@ class NotebookRepository(context: Context) {
     private val _summaries = MutableStateFlow<List<NotebookSummary>>(emptyList())
     val summaries: StateFlow<List<NotebookSummary>> = _summaries
 
+    private val folderFile = File(context.filesDir, "folders.json")
+    private val folderSer = kotlinx.serialization.builtins.ListSerializer(com.advnotes.app.model.Folder.serializer())
+    private val _folders = MutableStateFlow(runCatching { AppJson.decodeFromString(folderSer, folderFile.readText()) }.getOrDefault(emptyList()))
+    val folders: StateFlow<List<com.advnotes.app.model.Folder>> = _folders
+
+    suspend fun updateFolders(block: (List<com.advnotes.app.model.Folder>) -> List<com.advnotes.app.model.Folder>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val l = block(_folders.value)
+            val tmp = File(folderFile.path + ".tmp")
+            tmp.writeText(AppJson.encodeToString(folderSer, l))
+            if (!tmp.renameTo(folderFile)) { folderFile.delete(); tmp.renameTo(folderFile) }
+            _folders.value = l
+        }
+    }
+
+    /** Puts notebooks into [folder] (null: top level). Not an edit, so their dates stay as they are. */
+    suspend fun moveTo(ids: Collection<String>, folder: String?) = withContext(Dispatchers.IO) {
+        for (id in ids) mutex.withLock {
+            val f = file(id)
+            val nb = if (f.exists()) runCatching { read(f) }.getOrNull() else null
+            if (nb != null && nb.folder != folder) store(nb.copy(folder = folder))
+        }
+    }
+
+    /**
+     * Deletes folder [id]. What is in it, folders included, moves up to where it was; with
+     * [trashNotebooks] the folders in it go too and all their notebooks move to the trash.
+     */
+    suspend fun deleteFolder(id: String, trashNotebooks: Boolean) {
+        val tree = com.advnotes.app.model.FolderTree(_folders.value)
+        val gone = tree.subtree(id); val up = tree[id]?.parent
+        // Kept notebooks of inner folders stay where they are: only [id] itself goes.
+        val held = _summaries.value.filter { if (trashNotebooks) it.folder in gone else it.folder == id }.map { it.id }
+        if (trashNotebooks) held.forEach { n -> if (_summaries.value.firstOrNull { it.id == n }?.trashedAt == null) trash(n) }
+        moveTo(held, up)
+        updateFolders { l -> if (trashNotebooks) l.filter { it.id !in gone } else l.filter { it.id != id }.map { if (it.parent == id) it.copy(parent = up) else it } }
+    }
+
     private fun file(id: String) = File(dir, "$id.json")
 
     /** The notebook's file, for uploading it as it is. */
@@ -171,16 +209,21 @@ class NotebookRepository(context: Context) {
     suspend fun save(nb: Notebook, touch: Boolean = true): Notebook = withContext(Dispatchers.IO) {
         mutex.withLock {
             val toSave = if (touch) nb.copy(updatedAt = System.currentTimeMillis()) else nb
-            val tmp = File(dir, "${nb.id}.json.tmp")
-            write(tmp, toSave)
-            if (!tmp.renameTo(file(nb.id))) {
-                file(nb.id).delete(); tmp.renameTo(file(nb.id))
-            }
-            val s = remember(file(nb.id), toSave).summary
-            persistIndex()
-            _summaries.value = (_summaries.value.filter { it.id != nb.id } + s).sortedByDescending { it.updatedAt }
+            store(toSave)
             toSave
         }
+    }
+
+    /** Writes [nb] as it is; call with [mutex] held. */
+    private fun store(nb: Notebook) {
+        val tmp = File(dir, "${nb.id}.json.tmp")
+        write(tmp, nb)
+        if (!tmp.renameTo(file(nb.id))) {
+            file(nb.id).delete(); tmp.renameTo(file(nb.id))
+        }
+        val s = remember(file(nb.id), nb).summary
+        persistIndex()
+        _summaries.value = (_summaries.value.filter { it.id != nb.id } + s).sortedByDescending { it.updatedAt }
     }
 
     /** Moves a notebook to the trash (it syncs like any edit, so other devices trash it too). */

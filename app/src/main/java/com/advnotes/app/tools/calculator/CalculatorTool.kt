@@ -1,5 +1,6 @@
 package com.advnotes.app.tools.calculator
 
+import com.advnotes.app.ui.L
 import androidx.compose.ui.semantics.Role
 import com.advnotes.app.i18n.tr
 
@@ -28,13 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -92,7 +89,7 @@ object CalculatorTool : NotebookTool {
     override val id = "calculator"
     override val name  get() = tr("Scientific calculator")
     override val description  get() = tr("fx-991-style: exact fractions, √ and π, ∫, d/dx, Σ, constants, units, complex, base-N, equations, statistics")
-    override val icon = Icons.Default.Calculate
+    override val icon = L.Calculate
 
     @Composable
     override fun Content(host: ToolHost) {
@@ -320,7 +317,7 @@ private fun CalcMode(
                     OutlinedButton(onClick = { fmtMenu = true }) {
                         Text(when (opts.format) { 1 -> "Norm2"; 2 -> "Fix ${opts.digits}"; 3 -> "Sci ${if (opts.digits == 0) 10 else opts.digits}"; else -> "Norm1" })
                     }
-                    DropdownMenu(fmtMenu, { fmtMenu = false }) {
+                    PanelMenu(fmtMenu, { fmtMenu = false }) {
                         DropdownMenuItem(text = { Text(tr("Norm1")) }, onClick = { saveOpts(opts.copy(format = 0)); fmtMenu = false })
                         DropdownMenuItem(text = { Text(tr("Norm2")) }, onClick = { saveOpts(opts.copy(format = 1)); fmtMenu = false })
                         for (d in listOf(0, 2, 3, 4, 6)) DropdownMenuItem(text = { Text(tr("Fix {0}", d)) }, onClick = { saveOpts(opts.copy(format = 2, digits = d)); fmtMenu = false })
@@ -357,7 +354,7 @@ private fun CalcMode(
                             )
                         }
                     }
-                    DropdownMenu(menu, { menu = false }) {
+                    PanelMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text(tr("Write on page")) }, onClick = { host.insertText(entryText(e, isLast && showDecimal)); menu = false })
                         DropdownMenuItem(text = { Text(tr("Use result")) }, onClick = { insert("(" + resultToInput(e.result) + ")"); menu = false })
                         DropdownMenuItem(text = { Text(tr("Delete")) }, onClick = { history.removeAt(i); persist(); menu = false })
@@ -384,7 +381,7 @@ private fun CalcMode(
                         modifier = Modifier.weight(1f).heightIn(min = 32.dp),
                     )
                     IconButton(onClick = { keypad = !keypad }, Modifier.size(40.dp)) {
-                        Icon(if (keypad) Icons.Default.Keyboard else Icons.Default.KeyboardHide, tr("Toggle keyboard"), Modifier.size(20.dp))
+                        Icon(if (keypad) L.Keyboard else L.KeyboardHide, tr("Toggle keyboard"), Modifier.size(20.dp))
                     }
                 }
                 val hint = error ?: if (last != null && fresh && last.hasExact) "S⇔D shows the decimal" else null
@@ -434,14 +431,14 @@ private fun CalcMode(
                             K("x", "x", "y", "y"); K("(−)", "−", "%", "%")
                             Box(Modifier.weight(1f)) {
                                 KeyCap(if (shift) "RCL" else "STO", Modifier.fillMaxWidth()) { if (shift) { rclMenu = true; shift = false } else stoMenu = true }
-                                DropdownMenu(stoMenu, { stoMenu = false }) {
+                                PanelMenu(stoMenu, { stoMenu = false }) {
                                     for (v in listOf("A", "B", "C", "D", "E", "F", "M", "x", "y")) DropdownMenuItem(text = { Text("→ $v") }, onClick = {
                                         stoMenu = false
                                         val expr = (if (fresh || input.text.isBlank()) "Ans" else input.text) + "→" + v
                                         evaluate(expr)
                                     })
                                 }
-                                DropdownMenu(rclMenu, { rclMenu = false }) {
+                                PanelMenu(rclMenu, { rclMenu = false }) {
                                     CasioEngine.variables(opts).forEach { (n, v) ->
                                         DropdownMenuItem(text = { Text("$n = ${v.third}") }, onClick = { insert(n); rclMenu = false })
                                     }
@@ -721,7 +718,7 @@ private fun StatsMode(host: ToolHost, opts: CalcOptions) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box {
             OutlinedButton(onClick = { typeMenu = true }) { Text(CasioEngine.REGRESSIONS[type]) }
-            DropdownMenu(typeMenu, { typeMenu = false }) {
+            PanelMenu(typeMenu, { typeMenu = false }) {
                 CasioEngine.REGRESSIONS.forEachIndexed { i, n -> DropdownMenuItem(text = { Text(n) }, onClick = { type = i; typeMenu = false; result = emptyList() }) }
             }
         }

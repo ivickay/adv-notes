@@ -17,10 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,7 +64,7 @@ fun TrashScreen(onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(tr("Trash")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(L.ArrowBack, tr("Back")) } },
                 actions = { if (trashed.isNotEmpty()) TextButton(onClick = { emptying = true }) { Text(tr("Empty trash")) } },
             )
         },
@@ -76,7 +72,7 @@ fun TrashScreen(onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (trashed.isEmpty()) {
                 Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.DeleteForever, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
+                    Icon(L.DeleteForever, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.size(12.dp))
                     Text(tr("The trash is empty"), style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -111,8 +107,8 @@ fun TrashScreen(onBack: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                IconButton(onClick = { scope.launch { app.repo.restore(nb.id) } }) { Icon(Icons.Default.RestoreFromTrash, tr("Restore")) }
-                                IconButton(onClick = { deleting = nb }) { Icon(Icons.Default.DeleteForever, tr("Delete for good")) }
+                                IconButton(onClick = { scope.launch { app.repo.restore(nb.id) } }) { Icon(L.RestoreFromTrash, tr("Restore")) }
+                                IconButton(onClick = { deleting = nb }) { Icon(L.DeleteForever, tr("Delete for good")) }
                             }
                         }
                     }

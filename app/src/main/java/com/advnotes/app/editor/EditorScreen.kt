@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.L
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.semantics
@@ -12,6 +13,10 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import com.advnotes.app.ui.BarAction
+import com.advnotes.app.ui.BarButton
+import com.advnotes.app.ui.ContextBar
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -36,43 +41,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.key
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material.icons.automirrored.filled.NoteAdd
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.ViewSidebar
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -147,9 +127,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
@@ -167,32 +144,14 @@ private data class TextEdit(
 /** A finger tap on an empty spot: where in the view and [at] on the page. */
 private data class QuickMenu(val slot: Int, val x: Float, val y: Float, val at: android.graphics.PointF)
 
-@Composable
-private fun QuickMenuPopup(
-    onDismiss: () -> Unit, clip: Clip?, onPaste: (Clip) -> Unit, onImage: () -> Unit, onText: () -> Unit,
-    onSelectAll: (() -> Unit)?, onNewPage: (() -> Unit)?, onPaper: () -> Unit, onUndo: (() -> Unit)?,
-) = DropdownMenu(true, onDismiss, shape = RoundedCornerShape(16.dp)) {
-    @Composable fun item(icon: ImageVector, label: String, action: () -> Unit) =
-        DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { onDismiss(); action() })
-    if (clip != null) item(Icons.Default.ContentPaste, tr("Paste here")) { onPaste(clip) }
-    item(BarItem.IMAGE.icon, tr("Insert picture"), onImage)
-    item(BarItem.TEXT.icon, tr("Add text"), onText)
-    if (onSelectAll != null) item(RectLassoIcon, tr("Select everything on this page"), onSelectAll)
-    if (onUndo != null) item(BarItem.UNDO.icon, tr("Undo"), onUndo)
-    if (onNewPage != null) item(Icons.AutoMirrored.Filled.NoteAdd, tr("New page after this one"), onNewPage)
-    item(Icons.Default.GridOn, tr("Paper style…"), onPaper)
-}
-
 private data class HwRequest(val strokes: List<com.advnotes.app.model.Stroke>, val image: Bitmap?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
     notebookId: String, onBack: () -> Unit, onSettings: () -> Unit, onOpenNotebook: (String) -> Unit, ws: Workspace,
-    /** One of two notebooks on screen: the toolbar is shared and drawn by the workspace. */
+    /** One of two notebooks on screen. The bars around the page belong to the workspace either way. */
     split: Boolean,
-    /** Space taken by bars the workspace draws over the page. */
-    insets: PaneInsets,
 ) {
     val vm: EditorViewModel = viewModel(key = "editor-$notebookId")
     val app = AdvNotesApp.instance
@@ -335,13 +294,11 @@ fun EditorScreen(
             }
         }
     }
-    var showPaper by remember { mutableStateOf(false) }
-    var showRename by remember { mutableStateOf(false) }
-    var showNav by remember { mutableStateOf(false) }
+    var showPaper by handle::showPaper
+    var showRename by handle::showRename
+    var showNav by handle::showNav
     var showPages by handle::showPages
     var activeSlot by remember { mutableStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
-    var barHidden by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     val insertLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
@@ -363,13 +320,20 @@ fun EditorScreen(
 
     handle.pickImage = { imageLauncher.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     handle.record = { audioSheet = true }
-    // Two notebooks on screen leave little room: their title bars stay away until asked for.
-    var splitBar by remember { mutableStateOf(false) }
-    val topHidden = if (split) !splitBar else barHidden
-    fun hideTop(hide: Boolean) { if (split) splitBar = !hide else barHidden = hide }
+    handle.insertPages = { insertLauncher.launch(arrayOf("*/*")) }
+    handle.fit = { canvas?.fitPage() }
+    handle.paste = { InkClipboard.clip?.let { pasteOnto(it, vm.ui.value.pageIndex) } }
+    handle.goTo = { n, p -> goToPage(n, p) }
+    handle.export = {
+        scope.launch {
+            vm.saveNow()
+            vm.ui.value.notebook?.let { PdfExporter.share(ctx, PdfExporter.export(ctx, it, settings.pressureCurve)) }
+        }
+    }
 
     val leave = { vm.onLeave(); onBack() }
-    BackHandler { leave() }
+    // The pen never goes back: a stroke from the edge of the screen is writing.
+    BackHandler { if (!com.advnotes.app.PenGuard.backIsFromPen()) leave() }
 
     /** Saves the text box being edited (an empty one is removed) and returns to the page. */
     fun finishText() {
@@ -390,7 +354,8 @@ fun EditorScreen(
             if (v.pageToViewY(y) > v.height * 0.4f) v.revealPageY(y)   // keep it clear of the keyboard
         }
     }
-    BackHandler(enabled = textEdit != null) { finishText() }
+    BackHandler(enabled = textEdit != null) { if (!com.advnotes.app.PenGuard.backIsFromPen()) finishText() }
+    BackHandler(enabled = quickMenu != null) { quickMenu = null }
     LaunchedEffect(tool.tool) { finishText() }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -412,110 +377,15 @@ fun EditorScreen(
     }
 
     Scaffold(
-        topBar = {
-            if (!topHidden) TopAppBar(
-                navigationIcon = { IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
-                title = {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = nb != null, onClickLabel = tr("Rename notebook"), role = Role.Button) { showRename = true }.padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            nb?.title ?: "",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Icon(Icons.Default.Edit, tr("Rename notebook"), Modifier.padding(start = 4.dp).size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { hideTop(true) }) { Icon(Icons.Default.KeyboardArrowUp, tr("Hide top bar")) }
-                    IconButton(onClick = { showPages = !showPages }) { Icon(Icons.Default.ViewSidebar, tr("Page list")) }
-                    IconButton(onClick = { if (panel.open.isEmpty() && !panel.visible) vm.showPicker() else vm.togglePanel() }) {
-                        Icon(Icons.Default.Widgets, tr("Tools"))
-                    }
-                    if (nav == "ARROWS") IconButton(onClick = { vm.goTo(ui.pageIndex - 1) }, enabled = ui.pageIndex > 0) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, tr("Previous page"))
-                    }
-                    Text("${ui.pageIndex + 1}/${nb?.pages?.size ?: 1}", style = MaterialTheme.typography.labelLarge,
-                        modifier = if (nav == "ARROWS") Modifier else Modifier.padding(horizontal = 8.dp))
-                    if (nav == "ARROWS") IconButton(onClick = { vm.goTo(ui.pageIndex + 1) }, enabled = nb != null && ui.pageIndex < nb.pages.size - 1) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, tr("Next page"))
-                    }
-                    if (nav == "ARROWS" && nb?.lockPages != true) IconButton(onClick = vm::addPage) { Icon(Icons.AutoMirrored.Filled.NoteAdd, tr("Add page")) }
-                    val linkPage = nb?.pages?.getOrNull(ui.pageIndex)
-                    if (nb != null && linkPage != null) LinksButton(linkPage, nb, onGo = { n, p -> goToPage(n, p) }, onRemove = { vm.removeLink(it.id) })
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, tr("More")) }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text(tr("Paper style…")) }, onClick = { menu = false; showPaper = true })
-                            DropdownMenuItem(text = { Text(tr("Page navigation…")) }, onClick = { menu = false; showNav = true })
-                            DropdownMenuItem(
-                                text = { Text(if (nb?.lockPages == true) tr("Allow adding pages") else tr("Don't allow adding pages")) },
-                                onClick = { menu = false; vm.setLockPages(nb?.lockPages != true) },
-                            )
-                            DropdownMenuItem(text = { Text(tr("Rename…")) }, onClick = { menu = false; showRename = true })
-                            if (nb?.lockPages != true) {
-                                DropdownMenuItem(text = { Text(tr("New page before this one")) }, onClick = { menu = false; vm.insertPage(before = true) })
-                                DropdownMenuItem(text = { Text(tr("New page after this one")) }, onClick = { menu = false; vm.insertPage(before = false) })
-                            }
-                            DropdownMenuItem(text = { Text(tr("Insert pages from file…")) }, onClick = { menu = false; insertLauncher.launch(arrayOf("*/*")) })
-                            DropdownMenuItem(text = { Text(tr("Fit page to screen")) }, onClick = { menu = false; canvas?.fitPage() })
-                            InkClipboard.clip?.let { clip ->
-                                DropdownMenuItem(text = { Text(tr("Paste")) }, onClick = { menu = false; pasteOnto(clip, ui.pageIndex) })
-                            }
-                            if (settings.aiEnabled) DropdownMenuItem(
-                                text = { Text(tr("Check math as I write")) },
-                                trailingIcon = { androidx.compose.material3.Checkbox(settings.mathCheck, null) },
-                                onClick = { menu = false; app.settings.update { it.copy(mathCheck = !it.mathCheck) } },
-                            )
-                            DropdownMenuItem(text = { Text(tr("Export PDF")) }, onClick = {
-                                menu = false
-                                scope.launch {
-                                    vm.saveNow()
-                                    vm.ui.value.notebook?.let { PdfExporter.share(ctx, PdfExporter.export(ctx, it, settings.pressureCurve)) }
-                                }
-                            })
-                            DropdownMenuItem(text = { Text(tr("Delete this page")) }, onClick = { menu = false; vm.deletePage() })
-                            DropdownMenuItem(text = { Text(tr("Settings")) }, onClick = { menu = false; onSettings() })
-                        }
-                    }
-                },
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.surface,
         floatingActionButton = {
             if (ClassRecorder.recording && !audioSheet) RecordingChip(onClick = { audioSheet = true })
         },
     ) { pad ->
-        val dock = runCatching { Dock.valueOf(settings.toolbarDock) }.getOrDefault(Dock.TOP)
-        val deskColor = MaterialTheme.colorScheme.surfaceContainer.toArgb()
+        val deskColor = MaterialTheme.colorScheme.surface.toArgb()
         val panelLeft = settings.panelSide == "LEFT"
-        var ownBar by remember { mutableStateOf(Offset.Zero) }        // size of the toolbar over the page
         var area by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-        var dragAt by remember { mutableStateOf<Offset?>(null) }      // toolbar being dragged
         var panelDragAt by remember { mutableStateOf<Offset?>(null) } // panel being dragged
-        fun nearestDock(p: Offset): Dock {
-            val d = mapOf(Dock.LEFT to p.x - area.left, Dock.RIGHT to area.right - p.x, Dock.TOP to p.y - area.top, Dock.BOTTOM to area.bottom - p.y)
-            return d.minByOrNull { it.value }!!.key
-        }
-        val grip: @Composable () -> Unit = {
-            DragGrip(
-                tr("Move toolbar (drag to an edge)"),
-                onTap = {},
-                onDragStart = { dragAt = it }, onDrag = { dragAt = it },
-                onDragEnd = { dragAt?.let { p -> app.settings.update { s -> s.copy(toolbarDock = nearestDock(p).name) } }; dragAt = null },
-                rotate = dock == Dock.TOP || dock == Dock.BOTTOM,
-            )
-        }
-        val bar: @Composable () -> Unit = {
-            ToolBar(
-                tool, onChange = vm::setTool, dock = dock, grip = grip,
-                canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = vm::undo, onRedo = vm::redo,
-                onImage = handle.pickImage, onRecord = handle.record, aiLasso = settings.aiEnabled,
-            )
-        }
         val panelGrip: @Composable () -> Unit = {
             DragGrip(
                 tr("Move panel (drag left or right, or tap to swap sides)"),
@@ -525,13 +395,6 @@ fun EditorScreen(
                     panelDragAt?.let { p -> app.settings.update { it.copy(panelSide = if (p.x < area.center.x) "LEFT" else "RIGHT") } }
                     panelDragAt = null
                 },
-            )
-        }
-        // Where My tools may float: the page area without the toolbar's edge.
-        androidx.compose.runtime.SideEffect {
-            handle.frame = androidx.compose.ui.geometry.Rect(
-                area.left + if (!split && dock == Dock.LEFT) ownBar.x else 0f, area.top + if (!split && dock == Dock.TOP) ownBar.y else 0f,
-                area.right - if (!split && dock == Dock.RIGHT) ownBar.x else 0f, area.bottom - if (!split && dock == Dock.BOTTOM) ownBar.y else 0f,
             )
         }
         Box(Modifier.padding(pad).fillMaxSize().onGloballyPositioned { area = it.boundsInRoot() }) {
@@ -555,17 +418,18 @@ fun EditorScreen(
                     Modifier.width(panelW).fillMaxHeight(), grip = panelGrip)
                 ResizeHandle(outerW, panelLeft) { panelFraction = it(panelFraction) }
             }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            // My tools may float anywhere here.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { handle.frame = it.boundsInWindow() }) {
                 Row(Modifier.fillMaxSize()) {
                 for (slot in 0 until step) {
                     val idx = spreadStart + slot
                     val slotPage = nb?.pages?.getOrNull(idx)
                     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                    val boxW = constraints.maxWidth
+                    val boxW = constraints.maxWidth; val boxH = constraints.maxHeight
                     if (slot > 0 && slotPage == null) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
                             if (nb?.lockPages != true) OutlinedButton(onClick = vm::appendPage) {
-                                Icon(Icons.AutoMirrored.Filled.NoteAdd, null); Spacer(Modifier.width(8.dp)); Text(tr("Add page"))
+                                Icon(L.NoteAdd, null); Spacer(Modifier.width(8.dp)); Text(tr("Add page"))
                             }
                         }
                     } else key(slot) {
@@ -602,6 +466,8 @@ fun EditorScreen(
                                     }
                                     override fun onTouchStart() {
                                         finishText()
+                                        // Touching the page puts the menu away; that tap does nothing else.
+                                        if (quickMenu != null) { quickMenu = null; textDoneAt = System.currentTimeMillis() }
                                         if (activeSlot != slot) {
                                             canvases.getOrNull(activeSlot)?.clearSelection()
                                             selInfo = null
@@ -643,13 +509,6 @@ fun EditorScreen(
                                     v.scrollToTop()
                                 }
                             }
-                            val end = step - 1
-                            v.setInsets(
-                                (if (!split && dock == Dock.LEFT && slot == 0) ownBar.x else 0f) + if (slot == 0) insets.left else 0f,
-                                (if (!split && dock == Dock.TOP) ownBar.y else 0f) + insets.top,
-                                (if (!split && dock == Dock.RIGHT && slot == end) ownBar.x else 0f) + if (slot == end) insets.right else 0f,
-                                (if (!split && dock == Dock.BOTTOM) ownBar.y else 0f) + insets.bottom,
-                            )
                             v.swipeLabel = { dir ->
                                 val st = vm.ui.value; val book = st.notebook
                                 val step = if (navNow == "TWO_PAGE") 2 else 1
@@ -689,40 +548,26 @@ fun EditorScreen(
                         }
                     }
                     quickMenu?.takeIf { it.slot == slot }?.let { m ->
-                        Box(Modifier.offset { IntOffset(m.x.roundToInt(), m.y.roundToInt()) }) {
-                            QuickMenuPopup(
-                                onDismiss = { quickMenu = null },
-                                clip = InkClipboard.clip,
-                                onPaste = { c -> pasteOnto(c, ui.pageIndex, m.at) },
-                                onImage = { imageAt = m.at; handle.pickImage() },
-                                onText = { startText(slot, m.at.x, m.at.y, null, (com.advnotes.app.model.PAGE_WIDTH - m.at.x - 40f).coerceIn(160f, 450f)) },
-                                onSelectAll = if (slotPage?.let { it.strokes.isEmpty() && it.texts.isEmpty() && it.images.isEmpty() } != false) null else ({ canvases[slot]?.selectAll() }),
-                                onNewPage = if (nb?.lockPages == true) null else ({ vm.insertPage(before = false) }),
-                                onPaper = { showPaper = true },
-                                onUndo = if (ui.canUndo) vm::undo else null,
-                            )
-                        }
-                    }
-                    // Something copied or cut: a Paste chip at the bottom of the page until it's used or dismissed.
-                    if (slot == activeSlot && cropping == null && selInfo == null) InkClipboard.clip?.let { clip ->
-                        Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp), shape = RoundedCornerShape(24.dp), tonalElevation = 6.dp, shadowElevation = 6.dp) {
-                            Row(Modifier.padding(start = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton({ pasteOnto(clip, vm.ui.value.pageIndex - vm.ui.value.pageIndex % step + slot) }) {
-                                    Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                                    Text(trn(clip.count, "Paste {0} item", "Paste {0} items"))
-                                }
-                                IconButton({ InkClipboard.clip = null }) { Icon(Icons.Default.Close, tr("Clear clipboard")) }
-                            }
-                        }
+                        val empty = slotPage?.let { it.strokes.isEmpty() && it.texts.isEmpty() && it.images.isEmpty() } != false
+                        fun act(label: String, strong: Boolean = false, f: () -> Unit) = BarAction(label, strong) { quickMenu = null; f() }
+                        ContextBar(
+                            androidx.compose.ui.geometry.Rect(m.x, m.y, m.x, m.y), androidx.compose.ui.unit.IntSize(boxW, boxH),
+                            listOfNotNull(
+                                InkClipboard.clip?.let { c -> act(tr("Paste here"), true) { pasteOnto(c, ui.pageIndex, m.at) } },
+                                act(tr("Insert picture")) { imageAt = m.at; handle.pickImage() },
+                                act(tr("Add text")) { startText(slot, m.at.x, m.at.y, null, (com.advnotes.app.model.PAGE_WIDTH - m.at.x - 40f).coerceIn(160f, 450f)) },
+                                if (empty) null else act(tr("Select all")) { canvases[slot]?.selectAll() },
+                                if (ui.canUndo) act(tr("Undo")) { vm.undo() } else null,
+                            ),
+                            more = listOfNotNull(
+                                if (nb?.lockPages == true) null else act(tr("New page after this one")) { vm.insertPage(before = false) },
+                                act(tr("Paper style…")) { showPaper = true },
+                            ),
+                        )
                     }
                     if (slot == activeSlot && cropping == null) selInfo?.let { s ->
-                        val density = LocalDensity.current
-                        val barH = with(density) { 52.dp.toPx() }
-                        val barW = with(density) { (if (s.count > 0) 448 else 350).dp.toPx() }
-                        val y = if (s.top - barH - 12 > 0) s.top - barH - 12 else s.bottom + 12
-                        val x = (s.left).coerceIn(8f, (boxW - barW - 8).coerceAtLeast(8f))
                         SelectionBar(
-                            modifier = Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) },
+                            at = androidx.compose.ui.geometry.Rect(s.left, s.top, s.right, s.bottom), area = androidx.compose.ui.unit.IntSize(boxW, boxH),
                             hasItems = s.count > 0,
                             canEditText = canvas?.selectedTexts()?.size == 1 && canvas?.selectedStrokes()?.isEmpty() == true,
                             onEditText = {
@@ -756,18 +601,18 @@ fun EditorScreen(
                                 canvas?.clearSelection()
                                 scope.launch {
                                     InkClipboard.clip = vm.pictureClip(pic)
-                                    Toast.makeText(ctx, tr("Copied – go to any page and tap Paste"), Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, tr("Copied – tap an empty spot with your finger to paste"), Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onCopy = {
                                 InkClipboard.clip = canvas?.selectionClip()
-                                Toast.makeText(ctx, tr("Copied – go to any page and tap Paste"), Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, tr("Copied – tap an empty spot with your finger to paste"), Toast.LENGTH_SHORT).show()
                             },
                             onCut = {
                                 val v = canvas
                                 InkClipboard.clip = v?.selectionClip()
                                 v?.deleteSelection()
-                                Toast.makeText(ctx, tr("Cut – go to any page and tap Paste"), Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, tr("Cut – tap an empty spot with your finger to paste"), Toast.LENGTH_SHORT).show()
                             },
                             onMove = { moving = canvas?.selectionClip() },
                             onCrop = canvas?.let { v ->
@@ -777,25 +622,11 @@ fun EditorScreen(
                             onDuplicate = { canvas?.duplicateSelection() },
                             onColor = { canvas?.recolorSelection(it) },
                             onDelete = { canvas?.deleteSelection() },
-                            onClose = { canvas?.clearSelection() },
                         )
                     }
                     }
                 }
                 }
-                // floating pen toolbar
-                val align = when (dock) {
-                    Dock.TOP -> Alignment.TopCenter; Dock.BOTTOM -> Alignment.BottomCenter
-                    Dock.LEFT -> Alignment.CenterStart; Dock.RIGHT -> Alignment.CenterEnd
-                }
-                val dens = LocalDensity.current
-                if (!split) Box(
-                    Modifier.align(align).padding(10.dp).onGloballyPositioned { c ->
-                        val w = c.size.width + with(dens) { 20.dp.toPx() }
-                        val h = c.size.height + with(dens) { 20.dp.toPx() }
-                        ownBar = Offset(w, h)
-                    },
-                ) { bar() }
             }
             if (panel.visible && wide && !panelLeft) {
                 ResizeHandle(outerW, panelLeft) { panelFraction = it(panelFraction) }
@@ -823,15 +654,6 @@ fun EditorScreen(
             }
             }
         }
-        // Drop targets while dragging the toolbar / panel
-        if (topHidden) {
-            androidx.compose.material3.SmallFloatingActionButton(
-                onClick = { hideTop(false) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) { Icon(Icons.Default.KeyboardArrowDown, tr("Show top bar")) }
-        }
-        dragAt?.let { p -> DropHint(nearestDock(p), area) }
         panelDragAt?.let { p -> DropHint(if (p.x < area.center.x) Dock.LEFT else Dock.RIGHT, area, thickness = 0.35f) }
         }
     }
@@ -1001,7 +823,7 @@ fun DragGrip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Default.DragIndicator, description, Modifier.rotate(if (rotate) 90f else 0f),
+        Icon(L.DragIndicator, description, Modifier.rotate(if (rotate) 90f else 0f),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -1035,13 +857,13 @@ internal fun ToolBar(
             if (!shown || (item == BarItem.AI_LASSO && !aiLasso)) return@forEach
             key(item) {
                 when (item) {
-                    BarItem.UNDO -> IconButton(onClick = onUndo, enabled = canUndo) { Icon(item.icon, item.label) }
-                    BarItem.REDO -> IconButton(onClick = onRedo, enabled = canRedo) { Icon(item.icon, item.label) }
-                    BarItem.IMAGE -> IconButton(onClick = onImage) { Icon(item.icon, item.label) }
-                    BarItem.RECORD -> IconButton(onClick = onRecord) { Icon(item.icon, item.label) }
+                    BarItem.UNDO -> BarButton(item.icon, item.label, enabled = canUndo, onClick = onUndo)
+                    BarItem.REDO -> BarButton(item.icon, item.label, enabled = canRedo, onClick = onRedo)
+                    BarItem.IMAGE -> BarButton(item.icon, item.label, onClick = onImage)
+                    BarItem.RECORD -> BarButton(item.icon, item.label, onClick = onRecord)
                     else -> Box {
                         val t = item.tool!!
-                        ToolButton(item.icon, item.label, tool.tool == t) { pick(t) }
+                        BarButton(item.icon, item.label, selected = tool.tool == t) { pick(t) }
                         if (tool.tool == t) ToolOptionsPopup(optionsAt == "tool", tool, onChange) { optionsAt = null }
                     }
                 }
@@ -1068,60 +890,49 @@ internal fun ToolBar(
         }
         // The lasso has a single choice, already in the bar.
         if (tool.tool != Tool.LASSO && tool.tool != Tool.AI_LASSO) Box {
-            IconButton(onClick = { optionsAt = "tune" }) { Icon(Icons.Default.Tune, tr("Tool options")) }
+            BarButton(L.Tune, tr("Tool options")) { optionsAt = "tune" }
             ToolOptionsPopup(optionsAt == "tune", tool, onChange) { optionsAt = null }
         }
     }
     // Stays put at the end of the bar while the tools scroll.
-    val gear: @Composable () -> Unit = { IconButton(onClick = { customise = true }) { Icon(Icons.Default.Settings, tr("Customise tools")) } }
-    val pill = RoundedCornerShape(28.dp)
-    val optionsPart = MaterialTheme.colorScheme.surfaceContainerHighest
-    BoxWithConstraints(contentAlignment = Alignment.Center) {
-        val room = if (vertical) minOf(maxHeight, 760.dp) else maxWidth
-        Surface(shape = pill, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
-            val scroll = rememberScrollState()
-            val optionScroll = rememberScrollState()
-            // The options get the space they need, up to about half the bar; the tools scroll in what is left.
-            if (vertical) {
-                Column(Modifier.width(56.dp).heightIn(max = room).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f, fill = false)) {
-                        Column(Modifier.verticalScroll(scroll).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) { items() }
-                        MoreHints(scroll, vertical = true)
-                    }
-                    Box(Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(optionsPart)) {
-                        Column(Modifier.width(48.dp).heightIn(max = room * 0.46f).verticalScroll(optionScroll).padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) { options() }
-                        MoreHints(optionScroll, vertical = true)
-                    }
-                    gear()
+    val gear: @Composable () -> Unit = { BarButton(L.Settings, tr("Customise tools")) { customise = true } }
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val scroll = rememberScrollState()
+    val optionScroll = rememberScrollState()
+    // A rail along the whole edge, part of the frame around the page. The options get the space they need, up to
+    // about half of it; the tools scroll in what is left.
+    BoxWithConstraints(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
+        val room = if (vertical) maxHeight else maxWidth
+        if (vertical) Column(Modifier.width(52.dp).fillMaxHeight().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.weight(1f, fill = false)) {
+                    Column(Modifier.verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) { items() }
+                    MoreHints(scroll, vertical = true)
                 }
-            } else {
-                Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
-                        Row(Modifier.horizontalScroll(scroll).padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { items() }
-                        MoreHints(scroll, vertical = false)
-                    }
-                    Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(20.dp)).background(optionsPart), contentAlignment = Alignment.CenterStart) {
-                        Row(Modifier.widthIn(max = room * 0.5f).horizontalScroll(optionScroll).padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { options() }
-                        MoreHints(optionScroll, vertical = false)
-                    }
-                    gear()
+                Box(Modifier.padding(vertical = 7.dp).size(26.dp, 1.dp).background(line))
+                Box {
+                    Column(Modifier.heightIn(max = room * 0.46f).verticalScroll(optionScroll),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) { options() }
+                    MoreHints(optionScroll, vertical = true)
                 }
             }
+            gear()
+        } else Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
+                    Row(Modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { items() }
+                    MoreHints(scroll, vertical = false)
+                }
+                Box(Modifier.padding(horizontal = 9.dp).size(1.dp, 24.dp).background(line))
+                Box(contentAlignment = Alignment.CenterStart) {
+                    Row(Modifier.widthIn(max = room * 0.5f).horizontalScroll(optionScroll),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { options() }
+                    MoreHints(optionScroll, vertical = false)
+                }
+            }
+            gear()
         }
     }
-}
-
-@Composable
-private fun ToolButton(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
-    androidx.compose.material3.IconToggleButton(
-        checked = selected, onCheckedChange = { onClick() },
-        colors = androidx.compose.material3.IconButtonDefaults.iconToggleButtonColors(
-            checkedContainerColor = MaterialTheme.colorScheme.primary,
-            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    ) { Icon(icon, label) }
 }
 
 /** Rectangle or freehand, as two small pictures; shared by the lasso and the AI lasso. */
@@ -1130,10 +941,10 @@ private fun LassoShapeChoice(tool: ToolState, onChange: (ToolState) -> Unit) {
     @Composable fun choice(icon: ImageVector, label: String, rect: Boolean) {
         val on = tool.lassoRect == rect
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                 .selectable(on, role = Role.RadioButton) { onChange(tool.copy(lassoRect = rect)) }.semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+        ) { Icon(icon, null, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
     }
     choice(RectLassoIcon, tr("Rectangle"), true)
     choice(FreeLassoIcon, tr("Freehand"), false)
@@ -1158,23 +969,23 @@ private fun ShapeIcon(kind: ShapeKind) {
     }
 }
 
+/** What a slider below sets, with its value at the other end. */
+@Composable
+private fun ValueRow(label: String, value: String) = Row(Modifier.fillMaxWidth()) {
+    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (ToolState) -> Unit, onDismiss: () -> Unit) {
     // Opens next to the tool's icon in the toolbar instead of as a dialog in the middle of the screen.
-    DropdownMenu(expanded, onDismiss, Modifier.widthIn(min = 260.dp, max = 340.dp)) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Text(style = MaterialTheme.typography.titleSmall, text =
-                when (tool.tool) {
-                    Tool.PEN -> "Pen"; Tool.HIGHLIGHTER -> "Highlighter"; Tool.ERASER -> "Eraser"
-                    Tool.LASSO -> "Lasso"; Tool.AI_LASSO -> "AI lasso"; Tool.LINE -> "Line"; Tool.SHAPE -> "Shapes"; Tool.TEXT -> "Text"
-                }
-            )
-            Spacer(Modifier.height(8.dp))
+    PanelMenu(expanded, onDismiss, Modifier.width(300.dp), title = BarItem.entries.first { it.tool == tool.tool }.label) {
+        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 8.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tool.tool) {
                     Tool.PEN, Tool.LINE, Tool.SHAPE, Tool.TEXT -> {
-                        Text("Thickness: ${"%.1f".format(tool.penWidth)}")
+                        ValueRow(tr("Thickness"), "%.1f".format(tool.penWidth))
                         Slider(tool.penWidth, { onChange(tool.copy(penWidth = it)) }, Modifier.semantics { contentDescription = tr("Thickness") }, valueRange = 1f..20f)
                         if (tool.tool == Tool.PEN) Text(
                             tr("Tip: draw a line or shape and hold the pen still for a moment to snap it to a perfect shape."),
@@ -1182,7 +993,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                         )
                     }
                     Tool.HIGHLIGHTER -> {
-                        Text(tr("Thickness: {0}", tool.hlWidth.roundToInt()))
+                        ValueRow(tr("Thickness"), "${tool.hlWidth.roundToInt()}")
                         Slider(tool.hlWidth, { onChange(tool.copy(hlWidth = it)) }, Modifier.semantics { contentDescription = tr("Thickness") }, valueRange = 8f..60f)
                         Row(Modifier.toggleable(tool.hlStraight, role = Role.Switch) { onChange(tool.copy(hlStraight = it)) }, verticalAlignment = Alignment.CenterVertically) {
                             Text(tr("Always straight lines"), Modifier.weight(1f))
@@ -1190,7 +1001,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                         }
                     }
                     Tool.ERASER -> {
-                        Text(tr("Size: {0} px", tool.eraserSize.roundToInt()))
+                        ValueRow(tr("Size"), "${tool.eraserSize.roundToInt()}")
                         Slider(tool.eraserSize, { onChange(tool.copy(eraserSize = it)) }, Modifier.semantics { contentDescription = tr("Eraser size") }, valueRange = 8f..120f)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             EraserMode.entries.forEach { m ->
@@ -1216,7 +1027,9 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
 
 @Composable
 private fun SelectionBar(
-    modifier: Modifier,
+    /** The selection, and the space around it, in px. */
+    at: androidx.compose.ui.geometry.Rect,
+    area: androidx.compose.ui.unit.IntSize,
     hasItems: Boolean,
     canEditText: Boolean,
     onEditText: () -> Unit,
@@ -1237,58 +1050,32 @@ private fun SelectionBar(
     onDuplicate: () -> Unit,
     onColor: (Int) -> Unit,
     onDelete: () -> Unit,
-    onClose: () -> Unit,
-) {
-    var colors by remember { mutableStateOf(false) }
-    Surface(modifier, shape = RoundedCornerShape(26.dp), tonalElevation = 6.dp, shadowElevation = 6.dp) {
-        Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onSolve != null) TextButton(onClick = onSolve) {
-                Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("Solve"))
+) = ContextBar(
+    at, area,
+    listOfNotNull(
+        onSolve?.let { BarAction(tr("Solve"), strong = true, onClick = it) },
+        if (hasItems) BarAction(tr("Copy"), onClick = onCopy) else onPicture?.let { BarAction(tr("Copy"), onClick = it) },
+        if (hasItems) BarAction(tr("Cut"), onClick = onCut) else null,
+        onCrop?.let { BarAction(tr("Crop"), onClick = it) },
+        if (canEditText) BarAction(tr("Edit text"), onClick = onEditText) else null,
+        if (hasItems) BarAction(tr("Colour"), panel = { close ->
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PEN_COLORS.forEach { c -> ColorDot(c, false) { onColor(c); close() } }
+                com.advnotes.app.ui.CustomColorDots(null) { c -> onColor(c); close() }
             }
-            TextButton(onClick = onToText) { Text(tr("To text")) }
-            if (!hasItems && onPicture != null) TextButton(onClick = onPicture) { Text(tr("Copy")) }
-            if (canEditText) IconButton(onClick = onEditText) { Icon(Icons.Default.Edit, tr("Edit text")) }
-            if (onCrop != null) IconButton(onClick = onCrop) { Icon(Icons.Default.Crop, tr("Crop")) }
-            if (hasItems) IconButton(onClick = onDuplicate) { Icon(Icons.Default.ContentCopy, tr("Duplicate")) }
-            if (hasItems) Box {
-                IconButton(onClick = { colors = true }) { Icon(Icons.Default.Palette, tr("Colour")) }
-                DropdownMenu(colors, { colors = false }) {
-                    Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PEN_COLORS.forEach { c -> ColorDot(c, false) { onColor(c); colors = false } }
-                        com.advnotes.app.ui.CustomColorDots(null) { c -> onColor(c); colors = false }
-                    }
-                }
-            }
-            if (hasItems) IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, tr("Delete")) }
-            Box {
-                var more by remember { mutableStateOf(false) }
-                IconButton(onClick = { more = true }) { Icon(Icons.Default.MoreVert, tr("More actions")) }
-                DropdownMenu(more, { more = false }) {
-                    if (hasItems) {
-                        androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Copy")) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
-                            onClick = { more = false; onCopy() })
-                        androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Cut")) }, leadingIcon = { Icon(Icons.Default.ContentCut, null) },
-                            onClick = { more = false; onCut() })
-                        androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Move to page…")) }, leadingIcon = { Icon(Icons.Default.DriveFileMove, null) },
-                            onClick = { more = false; onMove() })
-                        if (onPicture != null) androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Copy the area as a picture")) }, leadingIcon = { Icon(Icons.Default.Crop, null) },
-                            onClick = { more = false; onPicture() })
-                    }
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(tr("Link to page…")) }, leadingIcon = { Icon(Icons.Default.Link, null) },
-                        onClick = { more = false; onLink() })
-                    if (onHomework != null) androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(tr("Add to timetable")) }, leadingIcon = { Icon(Icons.Default.CalendarMonth, null) },
-                        onClick = { more = false; onHomework() })
-                    if (onGraph != null) androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(tr("Make a graph")) }, leadingIcon = { Icon(Icons.Default.ShowChart, null) },
-                        onClick = { more = false; onGraph() })
-                }
-            }
-            IconButton(onClick = onClose) { Icon(Icons.Default.Close, tr("Deselect")) }
-        }
-    }
-}
+        }) else null,
+        if (hasItems) BarAction(tr("Duplicate"), onClick = onDuplicate) else null,
+        BarAction(tr("To text"), onClick = onToText),
+        if (hasItems) BarAction(tr("Delete"), danger = true, onClick = onDelete) else null,
+    ),
+    more = listOfNotNull(
+        if (hasItems) BarAction(tr("Move to page…"), onClick = onMove) else null,
+        if (hasItems) onPicture?.let { BarAction(tr("Copy the area as a picture"), onClick = it) } else null,
+        BarAction(tr("Link to page…"), onClick = onLink),
+        onHomework?.let { BarAction(tr("Add to timetable"), onClick = it) },
+        onGraph?.let { BarAction(tr("Make a graph"), onClick = it) },
+    ),
+)
 
 /**
  * Types straight onto the page: an editable box drawn at the text's place and zoom, with a dashed outline,
@@ -1370,11 +1157,11 @@ private fun TextBoxEditor(e: TextEdit, v: InkCanvasView, areaW: Int, onChange: (
                 var fontMenu by remember { mutableStateOf(false) }
                 val fam = com.advnotes.app.ui.APP_FONTS.firstOrNull { it.first == e.font }?.third
                 TextButton(onClick = { fontMenu = true }) { Text("Aa", fontFamily = fam, style = MaterialTheme.typography.titleMedium) }
-                DropdownMenu(fontMenu, { fontMenu = false }) {
+                PanelMenu(fontMenu, { fontMenu = false }) {
                     com.advnotes.app.ui.APP_FONTS.forEach { (key, name, family) ->
                         DropdownMenuItem(
                             text = { Text(tr(name), fontFamily = family) },
-                            leadingIcon = { if (key == e.font) Icon(Icons.Default.Check, null) },
+                            leadingIcon = { if (key == e.font) Icon(L.Check, null) },
                             onClick = { fontMenu = false; onChange(cur.copy(font = key)) },
                         )
                     }
@@ -1382,8 +1169,8 @@ private fun TextBoxEditor(e: TextEdit, v: InkCanvasView, areaW: Int, onChange: (
             }
             PEN_COLORS.take(6).forEach { c -> Box(Modifier.padding(horizontal = 2.dp)) { ColorDot(c, c == e.color, 26.dp) { onChange(cur.copy(color = c)) } } }
             com.advnotes.app.ui.CustomColorDots(e.color, 26.dp) { c -> onChange(cur.copy(color = c)) }
-            IconButton(onClick = { onChange(cur.copy(text = "")); onDone() }) { Icon(Icons.Default.Delete, tr("Delete")) }
-            IconButton(onClick = onDone) { Icon(Icons.Default.Check, tr("Done")) }
+            IconButton(onClick = { onChange(cur.copy(text = "")); onDone() }) { Icon(L.Delete, tr("Delete")) }
+            IconButton(onClick = onDone) { Icon(L.Check, tr("Done")) }
         }
     }
 }
@@ -1424,7 +1211,7 @@ private fun AiSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
+                Icon(L.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(tr("Solver"), style = MaterialTheme.typography.titleMedium)
@@ -1565,7 +1352,7 @@ private fun HandwritingSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box {
                     OutlinedButton(onClick = { langMenu = true }) { Text(lang.name) }
-                    DropdownMenu(langMenu, { langMenu = false }, Modifier.heightIn(max = 400.dp)) {
+                    PanelMenu(langMenu, { langMenu = false }, Modifier.heightIn(max = 400.dp)) {
                         com.advnotes.app.ai.Handwriting.LANGUAGES.forEach { l ->
                             DropdownMenuItem(text = { Text(l.name) }, onClick = {
                                 langMenu = false; lang = l
@@ -1624,7 +1411,7 @@ private fun ResizeHandle(total: androidx.compose.ui.unit.Dp, panelLeft: Boolean,
 
 /** Highlights the edge something will dock to when released. */
 @Composable
-private fun DropHint(edge: Dock, area: androidx.compose.ui.geometry.Rect, thickness: Float = 0f) {
+internal fun DropHint(edge: Dock, area: androidx.compose.ui.geometry.Rect, thickness: Float = 0f) {
     val density = LocalDensity.current
     val w = with(density) { area.width.toDp() }
     val h = with(density) { area.height.toDp() }

@@ -1,7 +1,13 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.L
 import android.graphics.Bitmap
 import android.graphics.RectF
+import com.advnotes.app.ui.BarButton
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,25 +23,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,7 +88,15 @@ class PaneHandle(val vm: EditorViewModel, val canvases: Array<InkCanvasView?>) {
     var pickImage: () -> Unit = {}
     var record: () -> Unit = {}
     var showPages by mutableStateOf(false)
-    /** The page area in window px, without the edge its own toolbar sits on. */
+    var showPaper by mutableStateOf(false)
+    var showNav by mutableStateOf(false)
+    var showRename by mutableStateOf(false)
+    var insertPages: () -> Unit = {}
+    var export: () -> Unit = {}
+    var fit: () -> Unit = {}
+    var paste: () -> Unit = {}
+    var goTo: (notebookId: String, pageId: String) -> Unit = { _, _ -> }
+    /** The page area in window px, without panels beside it. */
     var frame by mutableStateOf(Rect.Zero)
 
     /** The page view at (x, y) in window px. */
@@ -102,9 +106,6 @@ class PaneHandle(val vm: EditorViewModel, val canvases: Array<InkCanvasView?>) {
         x >= l[0] && y >= l[1] && x < l[0] + v.width && y < l[1] + v.height
     }
 }
-
-/** Space the floating bars take on each side of a pane, in px. */
-data class PaneInsets(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f)
 
 /** The open notebooks (tabs) and which one or two of them are on screen. */
 class Workspace(context: android.content.Context) {
@@ -265,24 +266,27 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     }
 
     var area by remember { mutableStateOf(Rect.Zero) }   // where the notebooks are, in window px
-    var bar by remember { mutableStateOf(Offset.Zero) }  // size of the shared toolbar while split
+    var barAt by remember { mutableStateOf<Offset?>(null) }   // the toolbar, while it is carried to another edge
+    var barHidden by rememberSaveable { mutableStateOf(false) }
     val dock = runCatching { Dock.valueOf(settings.toolbarDock) }.getOrDefault(Dock.TOP)
     val handle = ws.panes[ws.focused]
-    fun insets(isFirst: Boolean): PaneInsets {
-        fun side(touches: Boolean, d: Dock, size: Float) = if (split && touches && dock == d) size else 0f
-        return PaneInsets(
-            left = side(isFirst || ws.stacked, Dock.LEFT, bar.x), top = side(isFirst || !ws.stacked, Dock.TOP, bar.y),
-            right = side(!isFirst || ws.stacked, Dock.RIGHT, bar.x), bottom = side(!isFirst || !ws.stacked, Dock.BOTTOM, bar.y),
-        )
-    }
+    // One set of bars around the page; they work on the notebook touched last.
+    val rail: @Composable () -> Unit = { if (handle != null) EditorRail(handle, dock, area, settings.aiEnabled, barAt) { barAt = it } }
+    val leave = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxSize().then(if (ws.tabs.size > 1) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier)) {
-            if (ws.tabs.size > 1) TabStrip(ws, notebooks.associate { it.id to it.title }, area,
-                others = notebooks.filter { it.trashedAt == null && it.id !in ws.tabs }.map { it.id to it.title },
-                onLibrary = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() },
-                onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { area = it.boundsInWindow() }) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
+            val tabbed = ws.tabs.size > 1
+            if (handle != null && (tabbed || !barHidden)) EditorTopBar(handle, settings, !barHidden, onBack = leave, onHide = { barHidden = true }, onSettings = onSettings) {
+                if (tabbed) TabStrip(ws, notebooks.associate { it.id to it.title }, area,
+                    others = notebooks.filter { it.trashedAt == null && it.id !in ws.tabs }.map { it.id to it.title },
+                    onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
+                else NotebookTitle(handle)
+            }
+            if (dock == Dock.TOP) rail()
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+            if (dock == Dock.LEFT) rail()
+            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().background(MaterialTheme.colorScheme.surface).onGloballyPositioned { area = it.boundsInWindow() }) {
                 val shown = listOfNotNull(first, second)
                 val stacked = ws.stacked; val fraction = ws.fraction
                 Layout(content = {
@@ -297,8 +301,8 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                                         }
                                     },
                             ) {
-                                EditorScreen(id, onBack = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() }, onSettings = onSettings,
-                                    onOpenNotebook = { to -> ws.open(to); ws.panes[to]?.vm?.open(to) }, ws = ws, split = split, insets = insets(i == 0))
+                                EditorScreen(id, onBack = leave, onSettings = onSettings,
+                                    onOpenNotebook = { to -> ws.open(to); ws.panes[to]?.vm?.open(to) }, ws = ws, split = split)
                                 if (isFocused) Box(Modifier.fillMaxSize().border(2.5.dp, MaterialTheme.colorScheme.primary))
                             }
                         }
@@ -325,17 +329,14 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                     }
                 }
 
-                // One toolbar for both halves; it works on the one touched last.
-                if (split && handle != null) SharedToolBar(handle, dock, area, settings.aiEnabled, Modifier.align(
-                    when (dock) { Dock.TOP -> Alignment.TopCenter; Dock.BOTTOM -> Alignment.BottomCenter; Dock.LEFT -> Alignment.CenterStart; Dock.RIGHT -> Alignment.CenterEnd }
-                )) { bar = it }
-
                 if (settings.showMyTools && handle != null) {
-                    val frame = if (!split) handle.frame else Rect(
-                        area.left + if (dock == Dock.LEFT) bar.x else 0f, area.top + if (dock == Dock.TOP) bar.y else 0f,
-                        area.right - if (dock == Dock.RIGHT) bar.x else 0f, area.bottom - if (dock == Dock.BOTTOM) bar.y else 0f)
+                    val frame = if (!split) handle.frame else area
                     if (frame.width > 1f && frame.height > 1f) FloatingTools(handle, frame.translate(-area.left, -area.top), settings)
                 }
+
+                if (barHidden) BarButton(L.KeyboardArrowDown, tr("Show top bar"),
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))) { barHidden = false }
+                barAt?.let { p -> DropHint(nearestSide(p, area), area) }
 
                 // Where a dragged tab would go
                 ws.draggedTab?.let { id ->
@@ -362,6 +363,9 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                         .size(with(density) { d.width.toDp() }, with(density) { d.height.toDp() }).alpha(0.75f).border(1.dp, MaterialTheme.colorScheme.primary))
                 }
             }
+            if (dock == Dock.RIGHT) rail()
+            }
+            if (dock == Dock.BOTTOM) rail()
         }
     }
 }
@@ -382,22 +386,85 @@ private fun HalfPicture(first: Boolean, stacked: Boolean, color: Color) = androi
     drawRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
 }
 
+/** The slim bar above the page. [content]: the title or the tabs; without [full] there is nothing else on it. */
 @Composable
-private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onLibrary: () -> Unit, onClose: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onLibrary) { Icon(Icons.Default.Home, tr("All notebooks")) }
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+private fun EditorTopBar(
+    h: PaneHandle, settings: com.advnotes.app.data.AppSettings, full: Boolean, onBack: () -> Unit, onHide: () -> Unit, onSettings: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val app = AdvNotesApp.instance
+    val vm = h.vm
+    val ui by vm.ui.collectAsState()
+    val panel by vm.panel.collectAsState()
+    val nb = ui.notebook
+    val arrows = settings.pageNav == "ARROWS"
+    Row(Modifier.fillMaxWidth().height(46.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarButton(L.ArrowBack, tr("Back"), onClick = onBack)
+        if (full) BarButton(L.ViewSidebar, tr("Page list"), selected = h.showPages) { h.showPages = !h.showPages }
+        content()
+        if (full) {
+            if (arrows) BarButton(L.KeyboardArrowLeft, tr("Previous page"), enabled = ui.pageIndex > 0) { vm.goTo(ui.pageIndex - 1) }
+            Text("${ui.pageIndex + 1}/${nb?.pages?.size ?: 1}", Modifier.padding(horizontal = if (arrows) 2.dp else 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (arrows) BarButton(L.KeyboardArrowRight, tr("Next page"), enabled = nb != null && ui.pageIndex < nb.pages.size - 1) { vm.goTo(ui.pageIndex + 1) }
+            if (arrows && nb?.lockPages != true) BarButton(L.NoteAdd, tr("Add page")) { vm.addPage() }
+            val page = nb?.pages?.getOrNull(ui.pageIndex)
+            if (nb != null && page != null) LinksButton(page, nb, onGo = { n, p -> h.goTo(n, p) }, onRemove = { vm.removeLink(it.id) })
+            BarButton(L.Widgets, tr("Tools"), selected = panel.visible) { if (panel.open.isEmpty() && !panel.visible) vm.showPicker() else vm.togglePanel() }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                BarButton(L.More, tr("More")) { menu = true }
+                PanelMenu(menu, { menu = false }) {
+                    @Composable fun item(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, trailing: (@Composable () -> Unit)? = null, f: () -> Unit) =
+                        com.advnotes.app.ui.PanelItem(label, icon, danger, trailing) { menu = false; f() }
+                    if (InkClipboard.clip != null) item(tr("Paste"), L.ContentPaste) { h.paste() }
+                    item(tr("Paper style…"), L.GridOn) { h.showPaper = true }
+                    item(tr("Page navigation…"), L.Pages) { h.showNav = true }
+                    item(tr("Fit page to screen"), L.Fullscreen) { h.fit() }
+                    item(tr("Rename…"), L.Edit) { h.showRename = true }
+                    item(tr("Export PDF"), L.Export) { h.export() }
+                    item(tr("Insert pages from file…"), L.Import) { h.insertPages() }
+                    if (nb?.lockPages != true) {
+                        item(tr("New page before this one"), L.AddPage) { vm.insertPage(before = true) }
+                        item(tr("New page after this one"), L.AddPage) { vm.insertPage(before = false) }
+                    }
+                    item(if (nb?.lockPages == true) tr("Allow adding pages") else tr("Don't allow adding pages"), L.Lock) { vm.setLockPages(nb?.lockPages != true) }
+                    if (settings.aiEnabled) item(tr("Check math as I write"), L.Check, trailing = { androidx.compose.material3.Checkbox(settings.mathCheck, null) }) {
+                        app.settings.update { it.copy(mathCheck = !it.mathCheck) }
+                    }
+                    item(tr("Settings"), L.Gear, f = onSettings)
+                    item(tr("Delete this page"), L.Trash, danger = true) { vm.deletePage() }
+                }
+            }
+            BarButton(L.KeyboardArrowUp, tr("Hide top bar"), onClick = onHide)
+        }
+    }
+}
+
+/** The name of the only notebook open; tap it to rename. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NotebookTitle(h: PaneHandle) {
+    val ui by h.vm.ui.collectAsState()
+    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Text(ui.notebook?.title.orEmpty(), Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = ui.notebook != null, onClickLabel = tr("Rename notebook")) { h.showRename = true }
+            .padding(horizontal = 12.dp, vertical = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onClose: (String) -> Unit) {
+    Row(Modifier.weight(1f).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             ws.tabs.toList().forEach { id ->
                 key(id) {
                     val title = titles[id].orEmpty()
                     val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
                     val c = MaterialTheme.colorScheme
-                    val ink = if (on) c.onPrimary else if (visible) c.onPrimaryContainer else c.onSurfaceVariant
+                    val ink = if (on) c.onPrimary else if (visible) c.primary else c.onSurfaceVariant
                     var at by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     val now by androidx.compose.runtime.rememberUpdatedState(area)
                     Row(
-                        Modifier.widthIn(min = 120.dp, max = 250.dp).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                            .background(if (on) c.primary else if (visible) c.primaryContainer else c.surfaceContainerHigh)
+                        Modifier.height(36.dp).widthIn(min = 110.dp, max = 230.dp).clip(RoundedCornerShape(11.dp))
+                            .background(if (on) c.primary else if (visible) c.primaryContainer else c.onSurface.copy(alpha = 0.07f))
                             .onGloballyPositioned { at = it }
                             // Pulling a tab down onto the page opens it beside the current one; sideways scrolls the tabs.
                             .pointerInput(id) {
@@ -415,19 +482,19 @@ private fun TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, oth
                         // In a split view the tab shows which half is its own.
                         if (visible && ws.second != null) HalfPicture(first = id == ws.first, stacked = ws.stacked, ink)
                         Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink)
-                        IconButton({ onClose(id) }, Modifier.size(38.dp)) { Icon(Icons.Default.Close, tr("Close {0}", title), Modifier.size(16.dp), tint = ink) }
+                        IconButton({ onClose(id) }, Modifier.size(34.dp)) { Icon(L.Close, tr("Close {0}", title), Modifier.size(15.dp), tint = ink) }
                     }
                 }
             }
             if (others.isNotEmpty()) Box {
                 var open by remember { mutableStateOf(false) }
-                IconButton({ open = true }) { Icon(Icons.Default.Add, tr("Open another notebook")) }
-                DropdownMenu(open, { open = false }) {
-                    others.take(40).forEach { (id, title) -> DropdownMenuItem(text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { open = false; ws.open(id) }) }
+                BarButton(L.Add, tr("Open another notebook")) { open = true }
+                PanelMenu(open, { open = false }) {
+                    others.take(40).forEach { (id, title) -> com.advnotes.app.ui.PanelItem(title, L.Book) { open = false; ws.open(id) } }
                 }
             }
         }
-        if (ws.second != null) IconButton({ ws.unsplit() }) { Icon(Icons.Default.Fullscreen, tr("Close split view")) }
+        if (ws.second != null) BarButton(L.Fullscreen, tr("Close split view")) { ws.unsplit() }
     }
 }
 
@@ -468,11 +535,11 @@ private fun SplitHandle(modifier: Modifier, stacked: Boolean, area: Rect, moved:
                     .background(if (held || menu) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp)))
             }
         }
-        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
+        PanelMenu(menu, { menu = false }) {
             Row(Modifier.padding(horizontal = 6.dp)) {
-                IconButton({ menu = false; ws.swap() }) { Icon(if (stacked) Icons.Default.SwapVert else Icons.Default.SwapHoriz, tr("Swap the two notebooks")) }
+                IconButton({ menu = false; ws.swap() }) { Icon(if (stacked) L.SwapVert else L.SwapHoriz, tr("Swap the two notebooks")) }
                 IconButton({ menu = false; ws.turn() }) { Icon(if (stacked) SideBySideIcon else StackedIcon, if (stacked) tr("Put them side by side") else tr("Put them one above the other")) }
-                IconButton({ menu = false; ws.unsplit() }) { Icon(Icons.Default.Close, tr("End split view"), tint = MaterialTheme.colorScheme.error) }
+                IconButton({ menu = false; ws.unsplit() }) { Icon(L.Close, tr("End split view"), tint = MaterialTheme.colorScheme.error) }
             }
         }
     }
@@ -488,19 +555,19 @@ private fun FloatingTools(h: PaneHandle, frame: Rect, settings: com.advnotes.app
     val density = LocalDensity.current
     var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var held by remember { mutableStateOf<Offset?>(null) }   // top left while it is carried
-    val m = with(density) { 4.dp.toPx() }
+    val m = with(density) { 8.dp.toPx() }
     val length = if (vertical) frame.height else frame.width
     val along = (settings.myToolsAt * length).coerceIn(m, (length - (if (vertical) size.height else size.width) - m).coerceAtLeast(m))
     val home = when (edge) {
-        Dock.LEFT -> Offset(frame.left + m, frame.top + along); Dock.RIGHT -> Offset(frame.right - size.width - m, frame.top + along)
-        Dock.TOP -> Offset(frame.left + along, frame.top + m); Dock.BOTTOM -> Offset(frame.left + along, frame.bottom - size.height - m)
+        Dock.LEFT -> Offset(frame.left, frame.top + along); Dock.RIGHT -> Offset(frame.right - size.width, frame.top + along)
+        Dock.TOP -> Offset(frame.left + along, frame.top); Dock.BOTTOM -> Offset(frame.left + along, frame.bottom - size.height)
     }
     val homeNow by androidx.compose.runtime.rememberUpdatedState(home)
     val frameNow by androidx.compose.runtime.rememberUpdatedState(frame)
     val at = held ?: home
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }.onGloballyPositioned { size = it.size }.alpha(if (held != null) 0.85f else 1f)) {
         MyToolsStrip(
-            remember(settings.savedTools) { SavedTools.parse(settings.savedTools) }, tool, settings.aiEnabled, settings.myToolsFolded, vertical,
+            remember(settings.savedTools) { SavedTools.parse(settings.savedTools) }, tool, settings.aiEnabled, settings.myToolsFolded, if (held != null) null else edge, vertical,
             maxLength = with(density) { (length * 0.6f).toDp() },
             onTool = h.vm::setTool,
             onAction = { b ->
@@ -531,26 +598,24 @@ private fun FloatingTools(h: PaneHandle, frame: Rect, settings: com.advnotes.app
     }
 }
 
+/** The toolbar along [dock]; its dots carry it to another edge. */
 @Composable
-private fun SharedToolBar(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, modifier: Modifier, onSize: (Offset) -> Unit) {
+private fun EditorRail(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, at: Offset?, onAt: (Offset?) -> Unit) {
     val app = AdvNotesApp.instance
     val ui by h.vm.ui.collectAsState()
     val tool by h.vm.tool.collectAsState()
-    var at by remember { mutableStateOf<Offset?>(null) }
     val now by androidx.compose.runtime.rememberUpdatedState(area)
-    val pad = with(LocalDensity.current) { 20.dp.toPx() }
-    Box(modifier.padding(10.dp).onGloballyPositioned { onSize(Offset(it.size.width + pad, it.size.height + pad)) }) {
-        ToolBar(
-            tool, onChange = h.vm::setTool, dock = dock,
-            grip = {
-                DragGrip(tr("Move toolbar (drag to an edge)"), onTap = {}, onDragStart = { at = it }, onDrag = { at = it },
-                    onDragEnd = { at?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; at = null },
-                    rotate = dock == Dock.TOP || dock == Dock.BOTTOM)
-            },
-            canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = h.vm::undo, onRedo = h.vm::redo,
-            onImage = { h.pickImage() }, onRecord = { h.record() }, aiLasso = aiOn,
-        )
-    }
+    val atNow by androidx.compose.runtime.rememberUpdatedState(at)
+    ToolBar(
+        tool, onChange = h.vm::setTool, dock = dock,
+        grip = {
+            DragGrip(tr("Move toolbar (drag to an edge)"), onTap = {}, onDragStart = { onAt(it) }, onDrag = { onAt(it) },
+                onDragEnd = { atNow?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; onAt(null) },
+                rotate = dock == Dock.TOP || dock == Dock.BOTTOM)
+        },
+        canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = h.vm::undo, onRedo = h.vm::redo,
+        onImage = { h.pickImage() }, onRecord = { h.record() }, aiLasso = aiOn,
+    )
 }
 
 private fun nearestSide(p: Offset, a: Rect): Dock =

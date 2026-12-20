@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.L
 import android.Manifest
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,10 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -167,13 +164,13 @@ fun RecordingSheet(
                     },
                     enabled = !busy, modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Default.Mic, null); Spacer(Modifier.width(8.dp)); Text(tr("Start recording"))
+                    Icon(L.Mic, null); Spacer(Modifier.width(8.dp)); Text(tr("Start recording"))
                 }
                 OutlinedButton(
                     onClick = { error = null; pickLauncher.launch(arrayOf("audio/*")) },
                     enabled = !busy, modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Default.Audiotrack, null); Spacer(Modifier.width(8.dp)); Text(tr("Pick an audio file…"))
+                    Icon(L.Audiotrack, null); Spacer(Modifier.width(8.dp)); Text(tr("Pick an audio file…"))
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +192,7 @@ fun RecordingSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(onClick = { stopRecording() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Stop, null); Spacer(Modifier.width(8.dp)); Text(tr("Stop and place on page"))
+                    Icon(L.Stop, null); Spacer(Modifier.width(8.dp)); Text(tr("Stop and place on page"))
                 }
                 OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Keep recording and take notes"))

@@ -181,7 +181,7 @@ class UiSnapshots {
         tap(v.pageToViewX(400f), v.pageToViewY(700f))
         rule.onNodeWithText("Insert picture").assertIsDisplayed()
         snap("128_quick_menu")
-        click("Select everything on this page")
+        click("Select all")
         assertTrue(v.hasSelection())
         // Hold it at the bottom edge: the pages keep moving under it without letting go.
         // (Robolectric otherwise jumps its clock ahead at every frame, and "until it's idle" would never come.)
@@ -217,6 +217,53 @@ class UiSnapshots {
         assertEquals(200f, pages()[0].images.single().y, 0.01f)
     }
 
+    /** Folders hold notebooks and folders; notebooks move in, and deleting a folder can keep them. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun folders() {
+        val app = AdvNotesApp.instance
+        val id = runBlocking { app.repo.save(Notebook(title = "Statics", paper = PaperStyle.GRID)) }.id
+        rule.waitForIdle()
+        rule.onNodeWithContentDescriptionCompat("Create"); click("New folder")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Year 1")
+        snap("130_new_folder")
+        click("Create", last = true); settle()
+        val folder = app.repo.folders.value.single()
+        rule.onNodeWithContentDescriptionCompat("More about Statics"); click("Move to a folder")
+        snap("131_move_to_folder")
+        click("Year 1", last = true); settle()
+        assertEquals(folder.id, runBlocking { app.repo.load(id) }!!.folder)
+        assertTrue("not on the top level any more", rule.onAllNodesWithText("Statics").fetchSemanticsNodes().isEmpty())
+        snap("132_folders")
+        click("Year 1"); settle()
+        rule.onNodeWithText("Statics").assertIsDisplayed()
+        snap("133_in_folder")
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; settle()
+        assertTrue(rule.onAllNodesWithText("Statics").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithContentDescriptionCompat("More about Year 1"); click("Delete folder"); click("Keep notebooks"); settle()
+        assertTrue(app.repo.folders.value.isEmpty())
+        rule.onNodeWithText("Statics").assertIsDisplayed()
+    }
+
+    /** A back gesture right after the pen touched the screen is a stroke from the edge; a finger's goes back. */
+    @Test fun penNeverGoesBack() {
+        runBlocking { AdvNotesApp.instance.repo.save(Notebook(title = "Edge")) }
+        rule.waitForIdle(); rule.onNodeWithText("Edge").performClick(); settle()
+        fun back(stylus: Boolean) {
+            rule.runOnUiThread {
+                val now = SystemClock.uptimeMillis()
+                fun e(a: Int) = MotionEvent.obtain(now, now, a, 1, arrayOf(MotionEvent.PointerProperties().apply { toolType = if (stylus) MotionEvent.TOOL_TYPE_STYLUS else MotionEvent.TOOL_TYPE_FINGER }),
+                    arrayOf(MotionEvent.PointerCoords().apply { x = 2f; y = 900f; pressure = 0.5f }), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                rule.activity.dispatchTouchEvent(e(MotionEvent.ACTION_DOWN)); rule.activity.dispatchTouchEvent(e(MotionEvent.ACTION_CANCEL))
+                rule.activity.onBackPressedDispatcher.onBackPressed()
+            }
+            settle()
+        }
+        back(stylus = true)
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Page list")).assertIsDisplayed()
+        back(stylus = false)
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Create")).assertIsDisplayed()
+    }
+
     /** The gear hides tools and the strip keeps pens; both survive as settings. */
     @Test fun customiseToolbar() {
         val app = AdvNotesApp.instance
@@ -230,7 +277,7 @@ class UiSnapshots {
         rule.onNodeWithText("Eraser").performClick(); rule.waitForIdle()
         assertEquals(4, com.advnotes.app.editor.SavedTools.parse(app.settings.state.value.savedTools).size)
         rule.onNodeWithContentDescriptionCompat("Customise tools")
-        rule.onNodeWithText("Theme").performClick(); rule.onNodeWithText("Midnight").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Theme").performClick(); rule.onNodeWithText("Midnight").performScrollTo().performClick(); rule.waitForIdle()
         assertEquals("midnight", app.settings.state.value.editorTheme)
         snap("125_themes")
         rule.onNodeWithText("Toolbar").performClick(); rule.waitForIdle()
@@ -341,7 +388,9 @@ class UiSnapshots {
         rule.waitForIdle()
         snap("01_library")
 
-        rule.onNodeWithText("New notebook", useUnmergedTree = true).performClick()
+        rule.onNodeWithContentDescriptionCompat("Create")
+        snap("01b_create")
+        click("New notebook")
         snap("02_new_notebook")
         rule.onNodeWithText("Cancel").performClick()
 
@@ -380,8 +429,9 @@ class UiSnapshots {
         snap("06_settings")
     }
 
-    private fun click(text: String) {
-        rule.onAllNodesWithText(text, useUnmergedTree = true)[0].performClick()
+    private fun click(text: String, last: Boolean = false) {
+        val all = rule.onAllNodesWithText(text, useUnmergedTree = true)
+        all[if (last) all.fetchSemanticsNodes().size - 1 else 0].performClick()
         rule.waitForIdle()
     }
 
@@ -550,8 +600,11 @@ class UiSnapshots {
         runBlocking { app.repo.save(Notebook(title = "Química", paper = PaperStyle.NARROW_GRID, cover = 0xFF0F8B6F.toInt())) }
         com.advnotes.app.i18n.I18n.set("pt-BR")
         rule.waitForIdle()
-        rule.onNodeWithText("Novo caderno", useUnmergedTree = true).assertExists()
         snap("40_library_pt_BR")
+        rule.onNodeWithContentDescriptionCompat("Criar")
+        rule.onNodeWithText("Novo caderno", useUnmergedTree = true).assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        click("Novo caderno"); click("Cancelar")
         rule.onNodeWithContentDescriptionCompat("Configurações")
         snap("41_settings_pt_BR")
         com.advnotes.app.i18n.I18n.set("")
@@ -653,6 +706,10 @@ class UiSnapshots {
             app.repo.save(Notebook(title = "Algorithms", paper = PaperStyle.GRID, cover = 0xFF7B4BD8.toInt()))
             app.repo.save(Notebook(title = "Lab notes", paper = PaperStyle.DOTTED, cover = 0xFF0C8599.toInt()))
         }
+        for (t in com.advnotes.app.ui.APP_THEMES) {
+            app.settings.update { it.copy(editorTheme = t.key) }
+            snap("69_theme_${t.key}")
+        }
         for ((key, mode) in listOf("monokai" to "DARK", "dracula" to "DARK", "rosepine" to "DARK", "rosepine" to "LIGHT",
                 "gruvbox" to "DARK", "gruvbox" to "LIGHT", "catppuccin" to "DARK", "catppuccin" to "LIGHT", "nord" to "DARK", "tokyonight" to "DARK")) {
             app.settings.update { it.copy(editorTheme = key, themeMode = mode) }
@@ -701,8 +758,10 @@ class UiSnapshots {
         com.advnotes.app.ai.DevLog.add("tool", "Python/run_python ok in 412 ms")
         rule.waitForIdle()
         rule.onNodeWithContentDescriptionCompat("Settings")
+            click("AI")
         rule.onNodeWithText("Tools for the AI (MCP)").performScrollTo()
         snap("80_settings_ai_tools")
+        click("Developer")
         rule.onNodeWithText("MCP inspector").performScrollTo().performClick()
         rule.waitForIdle()
         snap("81_mcp_inspector")
@@ -776,7 +835,7 @@ class UiSnapshots {
         val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
         rule.runOnUiThread { v.pendingSelectImage = "pic"; v.page = v.page.copy() }
         waitForPictures()
-        rule.onNodeWithContentDescriptionCompat("Crop")
+        click("Crop", last = true)
         waitForPictures()
         // Drag the top-left corner in by a quarter of the picture.
         val loc = IntArray(2); rule.runOnUiThread { v.getLocationInWindow(loc) }
@@ -922,13 +981,13 @@ class UiSnapshots {
         // Copy it from page 2 and paste on page 1.
         rule.runOnUiThread { v.pendingSelect = setOf(after.pages[1].strokes[0].id); v.page = v.page.copy() }
         waitForPictures()
-        rule.onNodeWithContentDescriptionCompat("More actions")
         click("Copy")
         rule.runOnUiThread { v.clearSelection() }
         rule.onNodeWithContentDescriptionCompat("Previous page")
         waitForPictures()
-        snap("98_paste_chip")
-        click("Paste 1 item")
+        rule.onNodeWithContentDescriptionCompat("More")
+        snap("98_paste")
+        click("Paste")
         waitForPictures()
         val pasted = run { settle(); runBlocking { app.repo.load(nbId) } }!!
         assert(pasted.pages[0].strokes.size == 1 && pasted.pages[0].strokes[0].x(0) == 200f) { "page 1 after paste: ${pasted.pages[0].strokes}" }
@@ -1021,6 +1080,7 @@ class UiSnapshots {
 
     @Test fun studySettings() {
         rule.onNodeWithContentDescriptionCompat("Settings")
+            click("Study")
         rule.onNodeWithText("Check math as I write").performScrollTo()
         snap("94_settings_study")
     }
@@ -1044,6 +1104,7 @@ class UiSnapshots {
         com.advnotes.app.ai.LlamaBridge.forceAvailable = true
         AdvNotesApp.instance.settings.update { it.copy(provider = com.advnotes.app.data.ProviderType.LOCAL) }
         rule.onNodeWithContentDescriptionCompat("Settings")
+            click("AI")
         // let the (live) trending search finish
         rule.waitUntil(20_000) { rule.onAllNodesWithText("Trending vision models", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(4000); rule.waitForIdle()
@@ -1064,6 +1125,7 @@ class UiSnapshots {
     @Test fun openRouterModelPicker() {
         AdvNotesApp.instance.settings.update { it.copy(provider = com.advnotes.app.data.ProviderType.OPENROUTER) }
         rule.onNodeWithContentDescriptionCompat("Settings")
+            click("AI")
         rule.onAllNodesWithText("Model", useUnmergedTree = true)[0].performScrollTo()
         snap("23a_model_field")
         rule.onAllNodesWithText("Model", useUnmergedTree = true)[0].performClick()
@@ -1079,6 +1141,7 @@ class UiSnapshots {
         com.advnotes.app.tools.market.Marketplace.baseUrl = m.baseUrl
         try {
             rule.onNodeWithContentDescriptionCompat("Settings")
+            click("Tools")
             rule.onNodeWithText("Browse marketplace").performScrollTo().performClick()
             rule.waitUntil(10_000) { rule.onAllNodesWithText("Periodic table", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             snap("25_marketplace")

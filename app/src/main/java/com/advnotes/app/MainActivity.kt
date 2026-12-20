@@ -26,6 +26,9 @@ internal fun sharedUris(i: android.content.Intent): List<android.net.Uri> {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { PenGuard.see(this, ev); return super.dispatchTouchEvent(ev) }
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean { PenGuard.see(this, ev); return super.dispatchGenericMotionEvent(ev) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

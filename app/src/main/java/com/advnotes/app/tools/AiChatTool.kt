@@ -1,5 +1,6 @@
 package com.advnotes.app.tools
 
+import com.advnotes.app.ui.L
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.collectAsState
 import com.advnotes.app.ui.apply
@@ -26,14 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,11 +36,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -87,7 +78,7 @@ object AiChatTool : NotebookTool {
     override val requiresAi = true
     override val name  get() = tr("AI chat")
     override val description  get() = tr("Ask anything: explanations, essays, languages, quizzes, flashcards; can look at your selection or page")
-    override val icon = Icons.AutoMirrored.Filled.Chat
+    override val icon = L.Chat
 
     private const val SYSTEM = """You are a helpful study assistant inside a handwriting note-taking app.
 Help with anything the student asks: explanations, summaries, essays and writing feedback, languages and translation,
@@ -207,21 +198,21 @@ Be concise unless asked for detail."""
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
-                    IconButton(onClick = { historyMenu = true }, enabled = chats.isNotEmpty()) { Icon(Icons.Default.History, tr("Past chats")) }
-                    DropdownMenu(historyMenu, { historyMenu = false }, Modifier.heightIn(max = 400.dp)) {
+                    IconButton(onClick = { historyMenu = true }, enabled = chats.isNotEmpty()) { Icon(L.History, tr("Past chats")) }
+                    PanelMenu(historyMenu, { historyMenu = false }, Modifier.heightIn(max = 400.dp)) {
                         chats.sortedByDescending { it.updated }.forEach { c ->
                             DropdownMenuItem(
                                 text = { Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 onClick = { current = c; historyMenu = false },
                                 trailingIcon = {
-                                    IconButton(onClick = { confirmDelete = c }) { Icon(Icons.Default.Delete, tr("Delete chat")) }
+                                    IconButton(onClick = { confirmDelete = c }) { Icon(L.Delete, tr("Delete chat")) }
                                 },
                             )
                         }
                     }
                 }
-                if (current.messages.isNotEmpty()) IconButton(onClick = { confirmDelete = current }) { Icon(Icons.Default.Delete, tr("Delete this chat")) }
-                IconButton(onClick = { job?.cancel(); current = Chat(); error = null }) { Icon(Icons.Default.Add, tr("New chat")) }
+                if (current.messages.isNotEmpty()) IconButton(onClick = { confirmDelete = current }) { Icon(L.Delete, tr("Delete this chat")) }
+                IconButton(onClick = { job?.cancel(); current = Chat(); error = null }) { Icon(L.Add, tr("New chat")) }
             }
             HorizontalDivider()
 
@@ -268,7 +259,7 @@ Be concise unless asked for detail."""
                 Box(Modifier.padding(start = 12.dp, top = 6.dp)) {
                     Image(bmp.asImageBitmap(), "Attached photo", Modifier.height(72.dp).widthIn(max = 160.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                     IconButton(onClick = { photo = null }, Modifier.align(Alignment.TopEnd).size(24.dp)
-                        .photoCloseBg()) { Icon(Icons.Default.Close, tr("Remove photo"), Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                        .photoCloseBg()) { Icon(L.Close, tr("Remove photo"), Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color.White) }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -280,13 +271,13 @@ Be concise unless asked for detail."""
                         cameraUri = uri
                         takePhoto.launch(uri)
                     }.onFailure { error = tr("No camera app available.") }
-                }) { Icon(Icons.Default.PhotoCamera, tr("Take photo")) }
+                }) { Icon(L.PhotoCamera, tr("Take photo")) }
                 IconButton(onClick = {
                     pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Icon(Icons.Default.PhotoLibrary, tr("Choose photo")) }
+                }) { Icon(L.PhotoLibrary, tr("Choose photo")) }
                 OutlinedTextField(input, { input = it }, Modifier.weight(1f).heightIn(max = 140.dp), placeholder = { Text(tr("Message")) })
-                if (streaming != null) IconButton(onClick = { job?.cancel() }) { Icon(Icons.Default.Stop, tr("Stop")) }
-                else IconButton(onClick = { send(input) }, enabled = input.isNotBlank() || photo != null) { Icon(Icons.AutoMirrored.Filled.Send, tr("Send")) }
+                if (streaming != null) IconButton(onClick = { job?.cancel() }) { Icon(L.Stop, tr("Stop")) }
+                else IconButton(onClick = { send(input) }, enabled = input.isNotBlank() || photo != null) { Icon(L.Send, tr("Send")) }
             }
         }
     }
@@ -314,7 +305,7 @@ Be concise unless asked for detail."""
                         }
                     }
                 }
-                DropdownMenu(menu, { menu = false }) {
+                PanelMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(tr("Write on page")) }, onClick = { onInsert(); menu = false })
                     DropdownMenuItem(text = { Text(tr("Copy")) }, onClick = { onCopy(); menu = false })
                 }

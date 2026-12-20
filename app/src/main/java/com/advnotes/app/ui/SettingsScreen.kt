@@ -1,18 +1,18 @@
 package com.advnotes.app.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.School
 import com.advnotes.app.i18n.tr
 
 import android.graphics.Bitmap
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,37 +41,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Widgets
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,12 +54,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -120,37 +91,42 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
     val app = AdvNotesApp.instance
     val s by app.settings.state.collectAsState()
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            LargeTopAppBar(
-                title = { Text(tr("Settings")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
-                scrollBehavior = scroll,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
-        },
-    ) { pad ->
-        Column(
+    val sections = listOfNotNull(
+        Triple("look", tr("Appearance"), L.Palette), Triple("pen", tr("Pen & touch"), L.Draw), Triple("layout", tr("Layout"), L.Dashboard),
+        Triple("study", tr("Study"), L.School), Triple("ai", "AI", L.AutoAwesome), Triple("sync", tr("Google Drive"), L.Cloud), Triple("tools", tr("Tools"), L.Widgets),
+        Triple("language", tr("Language"), L.Translate), if (s.developerMode) Triple("dev", tr("Developer"), L.Code) else null, Triple("about", tr("About"), L.Info),
+    )
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("look") }
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).windowInsetsPadding(WindowInsets.systemBars),
+    ) {
+        // Wide enough: the pages of the settings on the left, one at a time on the right. Otherwise one long list.
+        val wide = maxWidth >= 720.dp
+        val now = if (sections.any { it.first == section }) section else "look"
+        fun on(id: String) = !wide || now == id
+        Row(Modifier.fillMaxSize()) {
+        if (wide) Column(Modifier.width(236.dp).fillMaxHeight()) {
+            PageHeader(tr("Settings"), onBack)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { sections.forEach { (id, label, icon) -> SideItem(icon, label, now == id) { section = id } } }
+            LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().height(130.dp)) }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
+        if (!wide) PageHeader(tr("Settings"), onBack)
+        key(if (wide) now else "") { Column(
             Modifier
-                .padding(pad)
-                .consumeWindowInsets(pad)
                 .imePadding()   // API key and model fields stay above the keyboard
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max = 760.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            SettingsGroup(tr("Language"), Icons.Default.Translate) {
+            if (on("language")) SettingsGroup(tr("Language"), L.Translate) {
                 val I = com.advnotes.app.i18n.I18n
                 val sys = java.util.Locale.getDefault().getDisplayName(java.util.Locale.getDefault())
                 RadioRow(tr("System default ({0})", sys), I.choice == "") { I.set("") }
@@ -163,23 +139,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 )
             }
 
-            SettingsGroup(tr("Appearance"), Icons.Default.Palette) {
-                FieldLabel(tr("Theme"))
-                Segmented(listOf("SYSTEM" to tr("System"), "LIGHT" to tr("Light"), "DARK" to tr("Dark")), s.themeMode,
-                    { k -> app.settings.update { it.copy(themeMode = k) } })
-                FieldLabel(tr("Colours"), if (android.os.Build.VERSION.SDK_INT >= 31) tr("Wallpaper colours follow your phone's theme (Material You).") else null)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(s.themeSeed == 0 && s.editorTheme.isEmpty(), { app.settings.update { it.copy(themeSeed = 0, editorTheme = "") } },
-                        label = { Text(if (android.os.Build.VERSION.SDK_INT >= 31) tr("Wallpaper") else tr("Default")) })
-                    THEME_SEEDS.forEach { c -> ColorDot(c, s.themeSeed == c && s.editorTheme.isEmpty(), 34.dp) { app.settings.update { it.copy(themeSeed = c, editorTheme = "") } } }
-                    CustomColorDots(s.themeSeed.takeIf { it != 0 && s.editorTheme.isEmpty() }, 34.dp) { c -> app.settings.update { it.copy(themeSeed = c or 0xFF000000.toInt(), editorTheme = "") } }
-                }
-                FieldLabel(tr("Themes"), tr("Themes with a light and a dark version follow the Theme setting; dark-only ones stay dark."))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EDITOR_THEMES.forEach { t -> EditorThemeSwatch(t, s.editorTheme == t.key, isDarkNow = LocalAppDark.current) {
-                        app.settings.update { it.copy(editorTheme = if (it.editorTheme == t.key) "" else t.key) }
-                    } }
-                }
+            if (on("look")) SettingsGroup(tr("Appearance"), L.Palette) {
+                ThemePicker()
                 FieldLabel(tr("Font"))
                 APP_FONTS.forEach { (key, name, family) ->
                     Row(
@@ -192,7 +153,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 }
             }
 
-            SettingsGroup(tr("Pen & touch"), Icons.Default.Draw) {
+            if (on("pen")) SettingsGroup(tr("Pen & touch"), L.Draw) {
                 FieldLabel(tr("Finger input"), s.fingerMode.label)
                 Segmented(
                     listOf(FingerMode.AUTO to tr("Auto"), FingerMode.NAVIGATE to tr("Scroll only"), FingerMode.DRAW to tr("Draw")),
@@ -215,7 +176,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 }
             }
 
-            SettingsGroup(tr("Layout"), Icons.Default.Dashboard) {
+            if (on("layout")) SettingsGroup(tr("Layout"), L.Dashboard) {
                 FieldLabel(tr("Toolbar position"), tr("You can also drag the ⠿ handle on the toolbar to an edge."))
                 Segmented(listOf("TOP" to tr("Top"), "BOTTOM" to tr("Bottom"), "LEFT" to tr("Left"), "RIGHT" to tr("Right")), s.toolbarDock,
                     { k -> app.settings.update { it.copy(toolbarDock = k) } })
@@ -223,7 +184,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 Segmented(listOf("LEFT" to tr("Left side"), "RIGHT" to tr("Right side")), s.panelSide, { k -> app.settings.update { it.copy(panelSide = k) } })
             }
 
-            SettingsGroup(tr("Study"), Icons.Default.School) {
+            if (on("study")) SettingsGroup(tr("Study"), L.School) {
                 SwitchRow(tr("Suggest the lesson's notebook"), tr("When you open the app during a lesson in your Timetable, offer that subject's notebook or a new dated page."), s.lessonPrompt) { v ->
                     app.settings.update { it.copy(lessonPrompt = v) }
                 }
@@ -238,7 +199,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 }
             }
 
-            SettingsGroup("AI", Icons.Default.AutoAwesome) {
+            if (on("ai")) SettingsGroup("AI", L.AutoAwesome) {
                 SwitchRow(tr("AI features"), tr("Turn off to hide Solve, the AI chat and AI buttons in tools. Nothing is sent to an AI provider while it's off; handwriting to text still works on the device."), s.aiEnabled) { v ->
                     app.settings.update { it.copy(aiEnabled = v) }
                 }
@@ -270,11 +231,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 }
             }
 
-            DriveSection()
+            if (on("sync")) DriveSection()
 
-            ToolsSection()
+            if (on("tools")) ToolsSection()
 
-            if (s.developerMode) SettingsGroup(tr("Developer"), Icons.Default.Code) {
+            if (s.developerMode && on("dev")) SettingsGroup(tr("Developer"), L.Code) {
                 listOf("dev/logs" to tr("Logs"), "dev/python" to tr("Python console"), "dev/mcp" to tr("MCP inspector")).forEach { (route, label) ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(route) }.padding(vertical = 12.dp, horizontal = 4.dp)) {
                         Text(label, style = MaterialTheme.typography.bodyLarge)
@@ -284,7 +245,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            SettingsGroup(tr("About"), Icons.Default.Info) {
+            if (on("about")) SettingsGroup(tr("About"), L.Info) {
                 Text(tr("Adv Notes {0}", BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyLarge)
                 SwitchRow(tr("Developer mode"), tr("Logs, a Python console, an MCP inspector and tool-call details."), s.developerMode) { v ->
                     app.settings.update { it.copy(developerMode = v) }
@@ -297,16 +258,18 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                 UpdateCheck()
             }
             Spacer(Modifier.height(24.dp))
+        } }
+        }
         }
     }
 }
 
 private fun providerIcon(p: ProviderType) = when (p) {
-    ProviderType.OPENAI, ProviderType.CHATGPT -> Icons.Default.Bolt
-    ProviderType.CLAUDE_CODE, ProviderType.ANTHROPIC -> Icons.Default.AutoAwesome
-    ProviderType.OPENROUTER -> Icons.Default.Hub
-    ProviderType.CUSTOM_OPENAI, ProviderType.CUSTOM_ANTHROPIC -> Icons.Default.Dns
-    ProviderType.LOCAL -> Icons.Default.PhoneAndroid
+    ProviderType.OPENAI, ProviderType.CHATGPT -> L.Bolt
+    ProviderType.CLAUDE_CODE, ProviderType.ANTHROPIC -> L.AutoAwesome
+    ProviderType.OPENROUTER -> L.Hub
+    ProviderType.CUSTOM_OPENAI, ProviderType.CUSTOM_ANTHROPIC -> L.Dns
+    ProviderType.LOCAL -> L.PhoneAndroid
 }
 
 private fun providerBlurb(p: ProviderType) = when (p) {
@@ -323,8 +286,8 @@ private fun providerBlurb(p: ProviderType) = when (p) {
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     val icon = when (title) {
-        "Tools" -> Icons.Default.Widgets
-        else -> Icons.Default.Cloud
+        "Tools" -> L.Widgets
+        else -> L.Cloud
     }
     SettingsGroup(title, icon) { content() }
 }
@@ -362,7 +325,7 @@ private fun SecretField(label: String, initial: String, onChange: (String) -> Un
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         trailingIcon = {
             IconButton(onClick = { show = !show }) {
-                Icon(if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (show) tr("Hide") else tr("Show"))
+                Icon(if (show) L.VisibilityOff else L.Visibility, if (show) tr("Hide") else tr("Show"))
             }
         },
     )
@@ -537,7 +500,7 @@ private fun LocalModelsConfig() {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { confirmDelete = m }) { Icon(Icons.Default.Delete, tr("Delete")) }
+            IconButton(onClick = { confirmDelete = m }) { Icon(L.Delete, tr("Delete")) }
         }
     }
     // downloads in progress (or failed) for models that aren't installed yet
@@ -729,7 +692,7 @@ private fun ToolsSection() {
                     )
                 }
                 if (t is com.advnotes.app.tools.WebTool && t.installed) {
-                    IconButton(onClick = { app.tools.uninstall(t.id) }) { Icon(Icons.Default.Delete, tr("Uninstall")) }
+                    IconButton(onClick = { app.tools.uninstall(t.id) }) { Icon(L.Delete, tr("Uninstall")) }
                 }
             }
         }
@@ -779,7 +742,7 @@ private fun HuggingFaceSearch() {
         placeholder = { Text(tr("e.g. qwen vl, gemma, smolvlm, minicpm")) },
         trailingIcon = {
             if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else IconButton(onClick = { search() }) { Icon(Icons.Default.Refresh, tr("Search")) }
+            else IconButton(onClick = { search() }) { Icon(L.Refresh, tr("Search")) }
         },
     )
     Text(if (query.isBlank()) tr("Trending vision models") else tr("Most downloaded GGUF models for “{0}”", query.trim()),
@@ -799,7 +762,7 @@ private fun HuggingFaceSearch() {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Icon(Icons.Default.Download, tr("Choose files"))
+            Icon(L.Download, tr("Choose files"))
         }
     }
     if (!showAll && results.size > 8) TextButton(onClick = { showAll = true }) { Text(tr("Show {0} more", results.size - 8)) }
@@ -979,7 +942,7 @@ internal fun EditorThemeSwatch(t: EditorTheme, selected: Boolean, isDarkNow: Boo
     val v = t.variant(isDarkNow)
     val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.width(104.dp).clip(shape)
+        Modifier.width(118.dp).clip(shape)
             .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
             .background(androidx.compose.ui.graphics.Color(v.bg)).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

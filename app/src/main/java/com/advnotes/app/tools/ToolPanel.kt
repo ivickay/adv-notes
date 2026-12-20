@@ -1,8 +1,8 @@
 package com.advnotes.app.tools
 
+import com.advnotes.app.ui.L
 import com.advnotes.app.i18n.tr
 
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,15 +31,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -89,15 +84,15 @@ fun ToolPanel(
                             Icon(t.icon, t.name)
                         }
                     }
-                    IconButton(onClick = onPicker) { Icon(Icons.Default.Add, tr("Open a tool")) }
+                    IconButton(onClick = onPicker) { Icon(L.Add, tr("Open a tool")) }
                     state.active?.let { id -> tools.firstOrNull { it.id == id } }?.let { t ->
                         // the tool log is a developer feature (Settings → About → Developer mode)
                         if (t is WebTool && com.advnotes.app.AdvNotesApp.instance.settings.state.collectAsState().value.developerMode)
-                            IconButton(onClick = { logFor = t.id }) { Icon(Icons.Default.BugReport, tr("Tool log")) }
-                        IconButton(onClick = { onCloseTool(t.id) }) { Icon(Icons.Default.Close, tr("Close {0}", t.name)) }
+                            IconButton(onClick = { logFor = t.id }) { Icon(L.BugReport, tr("Tool log")) }
+                        IconButton(onClick = { onCloseTool(t.id) }) { Icon(L.Close, tr("Close {0}", t.name)) }
                     }
                 }
-                IconButton(onClick = onHide, Modifier.align(Alignment.CenterEnd)) { Icon(Icons.Default.KeyboardArrowDown, tr("Hide panel")) }
+                IconButton(onClick = onHide, Modifier.align(Alignment.CenterEnd)) { Icon(L.KeyboardArrowDown, tr("Hide panel")) }
             }
             HorizontalDivider()
             Box(Modifier.weight(1f).fillMaxWidth().imePadding().clipToBounds()) {
@@ -148,7 +143,7 @@ private fun ToolPicker(tools: List<NotebookTool>, onOpen: (String) -> Unit) {
             ListItem(
                 headlineContent = { Text(tr("Get more tools")) },
                 supportingContent = { Text(tr("PDF reader and more from the marketplace")) },
-                leadingContent = { Icon(androidx.compose.material.icons.Icons.Default.Storefront, null, tint = MaterialTheme.colorScheme.primary) },
+                leadingContent = { Icon(L.Storefront, null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier.clickable { market = true },
             )
         }

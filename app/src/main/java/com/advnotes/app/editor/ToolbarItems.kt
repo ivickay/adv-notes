@@ -1,10 +1,11 @@
 package com.advnotes.app.editor
 
+import androidx.compose.ui.graphics.graphicsLayer
+import com.advnotes.app.ui.L
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,27 +28,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BorderColor
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Gesture
-import androidx.compose.material.icons.filled.HorizontalRule
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.advnotes.app.ui.PanelMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -94,18 +76,18 @@ import kotlin.math.roundToInt
 
 /** Everything that can sit on the toolbar (and be saved to My tools), in its original order. */
 enum class BarItem(private val en: String, val icon: ImageVector, val tool: Tool? = null) {
-    UNDO("Undo", Icons.AutoMirrored.Filled.Undo),
-    REDO("Redo", Icons.AutoMirrored.Filled.Redo),
-    PEN("Pen", Icons.Default.Draw, Tool.PEN),
-    HIGHLIGHTER("Highlighter", Icons.Default.BorderColor, Tool.HIGHLIGHTER),
-    ERASER("Eraser", EraserIcon, Tool.ERASER),
-    LASSO("Lasso", Icons.Default.Gesture, Tool.LASSO),
-    AI_LASSO("AI lasso", Icons.Default.AutoAwesome, Tool.AI_LASSO),
-    LINE("Line", Icons.Default.HorizontalRule, Tool.LINE),
-    SHAPE("Shapes", Icons.Default.Category, Tool.SHAPE),
-    TEXT("Text", Icons.Default.TextFields, Tool.TEXT),
-    IMAGE("Insert image", Icons.Default.AddPhotoAlternate),
-    RECORD("Record class audio", Icons.Default.Mic);
+    UNDO("Undo", L.Undo),
+    REDO("Redo", L.Redo),
+    PEN("Pen", L.Draw, Tool.PEN),
+    HIGHLIGHTER("Highlighter", L.BorderColor, Tool.HIGHLIGHTER),
+    ERASER("Eraser", L.Eraser, Tool.ERASER),
+    LASSO("Lasso", L.Gesture, Tool.LASSO),
+    AI_LASSO("AI lasso", L.AutoAwesome, Tool.AI_LASSO),
+    LINE("Line", L.HorizontalRule, Tool.LINE),
+    SHAPE("Shapes", L.Category, Tool.SHAPE),
+    TEXT("Text", L.TextFields, Tool.TEXT),
+    IMAGE("Insert image", L.AddPhotoAlternate),
+    RECORD("Record class audio", L.Mic);
 
     /** Shown to the user, in the app language. */
     val label: String get() = tr(en)
@@ -170,18 +152,18 @@ internal fun BoxScope.MoreHints(scroll: ScrollState, vertical: Boolean) {
     @Composable fun hint(icon: ImageVector, align: Alignment) = Box(
         Modifier.align(align).padding(2.dp).size(16.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center,
     ) { Icon(icon, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-    if (scroll.canScrollBackward) hint(if (vertical) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowLeft, if (vertical) Alignment.TopCenter else Alignment.CenterStart)
-    if (scroll.canScrollForward) hint(if (vertical) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight, if (vertical) Alignment.BottomCenter else Alignment.CenterEnd)
+    if (scroll.canScrollBackward) hint(if (vertical) L.KeyboardArrowUp else L.KeyboardArrowLeft, if (vertical) Alignment.TopCenter else Alignment.CenterStart)
+    if (scroll.canScrollForward) hint(if (vertical) L.KeyboardArrowDown else L.KeyboardArrowRight, if (vertical) Alignment.BottomCenter else Alignment.CenterEnd)
 }
 
 // ---- My tools ------------------------------------------------------------------------------
 
 /** A pen seen from the side in its own colour, the tip pointing at the page. */
 @Composable
-private fun PenPicture(color: Int, highlighter: Boolean) {
+private fun PenPicture(color: Int, highlighter: Boolean, mirror: Boolean = false) {
     val c = Color(color or 0xFF000000.toInt())
     val edge = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.size(38.dp, 18.dp)) {
+    Canvas(Modifier.size(38.dp, 18.dp).graphicsLayer { if (mirror) scaleX = -1f }) {
         val h = size.height; val body = size.width * 0.55f; val neck = size.width * 0.72f
         drawRect(c, size = Size(body, h))
         drawRect(Color(0xFF9AA0A6), topLeft = Offset(body, h * 0.08f), size = Size(neck - body, h * 0.84f))
@@ -205,13 +187,13 @@ private fun sizeLabel(s: ToolState): String = when (s.tool) {
 
 /** What a saved tool looks like, in the strip and in the list that arranges them. */
 @Composable
-private fun SavedToolPicture(t: SavedTool) {
+private fun SavedToolPicture(t: SavedTool, mirror: Boolean = false) {
     val bar = t.bar ?: return
     val s = t.state
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when {
-            s != null && s.tool == Tool.PEN -> PenPicture(s.penColor, highlighter = false)
-            s != null && s.tool == Tool.HIGHLIGHTER -> PenPicture(s.hlColor, highlighter = true)
+            s != null && s.tool == Tool.PEN -> PenPicture(s.penColor, highlighter = false, mirror)
+            s != null && s.tool == Tool.HIGHLIGHTER -> PenPicture(s.hlColor, highlighter = true, mirror)
             else -> Icon(bar.icon, null, Modifier.size(22.dp),
                 tint = if (s != null && s.tool in listOf(Tool.LINE, Tool.SHAPE, Tool.TEXT)) Color(s.penColor) else MaterialTheme.colorScheme.onSurface)
         }
@@ -233,6 +215,8 @@ internal fun MyToolsStrip(
     tool: ToolState,
     aiOn: Boolean,
     folded: Boolean,
+    /** The edge it sits on; null while it is carried. */
+    edge: Dock?,
     vertical: Boolean,
     maxLength: androidx.compose.ui.unit.Dp,
     onTool: (ToolState) -> Unit,
@@ -241,7 +225,13 @@ internal fun MyToolsStrip(
     /** Goes on the first button: dragging it moves the box. */
     mover: Modifier,
 ) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, tonalElevation = 2.dp) {
+    // Grown out of the edge: only the corners towards the page are round.
+    val r = 16.dp; val o = 0.dp
+    val shape = when (edge) {
+        Dock.LEFT -> RoundedCornerShape(o, r, r, o); Dock.RIGHT -> RoundedCornerShape(r, o, o, r)
+        Dock.TOP -> RoundedCornerShape(o, o, r, r); Dock.BOTTOM -> RoundedCornerShape(r, r, o, o); null -> RoundedCornerShape(r)
+    }
+    Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp, tonalElevation = 0.dp) {
         val scroll = rememberScrollState()
         val head: @Composable () -> Unit = {
             Box(
@@ -253,10 +243,10 @@ internal fun MyToolsStrip(
         val entries: @Composable () -> Unit = {
             saved.forEachIndexed { i, t ->
                 if (t.state?.tool == Tool.AI_LASSO && !aiOn) return@forEachIndexed
-                key(t.id) { SavedToolButton(t, i, saved.size, tool, onTool, onAction) }
+                key(t.id) { SavedToolButton(t, i, saved.size, tool, edge == Dock.RIGHT, onTool, onAction) }
             }
         }
-        val add: @Composable () -> Unit = { AddToMyTools(tool, aiOn) { IconButton(onClick = it, Modifier.size(38.dp)) { Icon(Icons.Default.Add, tr("Add to My tools"), Modifier.size(20.dp)) } } }
+        val add: @Composable () -> Unit = { AddToMyTools(tool, aiOn) { IconButton(onClick = it, Modifier.size(38.dp)) { Icon(L.Add, tr("Add to My tools"), Modifier.size(20.dp)) } } }
         if (vertical) Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             head()
             if (!folded) {
@@ -293,13 +283,12 @@ private val MyToolsIcon: ImageVector by lazy {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SavedToolButton(t: SavedTool, i: Int, count: Int, tool: ToolState, onTool: (ToolState) -> Unit, onAction: (BarItem) -> Unit) {
+private fun SavedToolButton(t: SavedTool, i: Int, count: Int, tool: ToolState, mirror: Boolean, onTool: (ToolState) -> Unit, onAction: (BarItem) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val on = SavedTools.inUse(tool, t)
     Box(
         Modifier.padding(1.dp).size(44.dp, 40.dp).clip(RoundedCornerShape(11.dp))
             .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .border(if (on) 1.5.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(11.dp))
             .combinedClickable(
                 onClick = { if (t.state != null) onTool(SavedTools.apply(tool, t.state)) else t.bar?.let(onAction) },
                 onLongClick = { menu = true },
@@ -307,15 +296,15 @@ private fun SavedToolButton(t: SavedTool, i: Int, count: Int, tool: ToolState, o
             .semantics { contentDescription = tr("My tools: {0}", savedName(t)) },
         contentAlignment = Alignment.Center,
     ) {
-        SavedToolPicture(t)
-        DropdownMenu(menu, { menu = false }) {
+        SavedToolPicture(t, mirror)
+        PanelMenu(menu, { menu = false }) {
             val st = t.state
             if (st != null && st.tool == tool.tool && !on) DropdownMenuItem(
                 text = { Text(tr("Change to the colour and size in use now")) },
                 onClick = { menu = false; updateSaved { l -> l.map { if (it.id == t.id) it.copy(state = tool) else it } } })
             if (i > 0) DropdownMenuItem(text = { Text(tr("Move towards the start")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i - 1) } })
             if (i < count - 1) DropdownMenuItem(text = { Text(tr("Move towards the end")) }, onClick = { menu = false; updateSaved { ToolbarLayout.moved(it, i, i + 1) } })
-            DropdownMenuItem(text = { Text(tr("Remove")) }, leadingIcon = { Icon(Icons.Default.Delete, null) },
+            DropdownMenuItem(text = { Text(tr("Remove")) }, leadingIcon = { Icon(L.Delete, null) },
                 onClick = { menu = false; updateSaved { l -> l.filter { it.id != t.id } } })
         }
     }
@@ -327,7 +316,7 @@ private fun AddToMyTools(tool: ToolState, aiOn: Boolean, anchor: @Composable (on
     var open by remember { mutableStateOf(false) }
     Box {
         anchor { open = true }
-        DropdownMenu(open, { open = false }) {
+        PanelMenu(open, { open = false }) {
             val current = BarItem.entries.first { it.tool == tool.tool }
             fun add(b: BarItem) { open = false; updateSaved { it + SavedTool(b.name, if (b.tool != null) tool.copy(tool = b.tool) else null) } }
             DropdownMenuItem(
@@ -397,11 +386,11 @@ internal fun CustomiseDialog(tool: ToolState, onDismiss: () -> Unit) {
                     FilterChip(part == 1, { part = 1 }, label = { Text(tr("My tools")) })
                     FilterChip(part == 2, { part = 2 }, label = { Text(tr("Theme")) })
                 }
-                if (part == 2) { Spacer(Modifier.height(12.dp)); com.advnotes.app.ui.ThemePicker(Modifier.heightIn(max = 460.dp)); return@Column }
+                if (part == 2) { Spacer(Modifier.height(12.dp)); com.advnotes.app.ui.ThemePicker(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())); return@Column }
                 Text(tr("Drag the dots to change the order."), Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                     @Composable fun Handle(m: Modifier, what: String) = Box(m.size(44.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.DragIndicator, tr("Move {0}", what), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(L.DragIndicator, tr("Move {0}", what), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (!mine) {
                         val slots = ToolbarLayout.parse(s.toolbarItems)
@@ -427,10 +416,10 @@ internal fun CustomiseDialog(tool: ToolState, onDismiss: () -> Unit) {
                                 Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) { SavedToolPicture(t) }
                                 Spacer(Modifier.width(10.dp))
                                 Text(t.bar?.label.orEmpty(), Modifier.weight(1f))
-                                IconButton({ updateSaved { l -> l.filter { it.id != t.id } } }) { Icon(Icons.Default.Delete, tr("Remove")) }
+                                IconButton({ updateSaved { l -> l.filter { it.id != t.id } } }) { Icon(L.Delete, tr("Remove")) }
                             }
                         }
-                        AddToMyTools(tool, s.aiEnabled) { open -> TextButton(open) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("Add a tool")) } }
+                        AddToMyTools(tool, s.aiEnabled) { open -> TextButton(open) { Icon(L.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("Add a tool")) } }
                     }
                 }
             }

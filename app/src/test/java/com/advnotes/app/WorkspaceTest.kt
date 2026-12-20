@@ -25,6 +25,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WorkspaceTest {
+    /** 15 levels and no more, also when a folder is moved with others inside it; never into itself. */
+    @Test fun folderDepth() {
+        fun f(id: String, parent: String?) = com.advnotes.app.model.Folder(id, id, parent)
+        val chain = (1..15).map { f("$it", if (it == 1) null else "${it - 1}") }
+        val t = com.advnotes.app.model.FolderTree(chain + f("a", null) + f("b", "a") + f("lost", "gone"))
+        assertEquals(15, t.depth("15")); assertTrue(t.canCreateIn("14")); assertFalse(t.canCreateIn("15")); assertTrue(t.canCreateIn(null))
+        assertTrue(t.canMove("a", "13")); assertFalse("b would be the 16th", t.canMove("a", "14")); assertTrue(t.canMove("b", "14"))
+        assertFalse(t.canMove("3", "3")); assertFalse(t.canMove("3", "9")); assertTrue(t.canMove("3", null))
+        assertEquals(listOf("1", "a", "lost"), t.children(null).map { it.id })
+        assertEquals(18, t.flat().size)
+    }
+
     private val ws get() = Workspace(RuntimeEnvironment.getApplication())
 
     @Test fun tabsOpenOnceAndCloseToANeighbour() {

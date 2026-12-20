@@ -41,11 +41,11 @@ private val Dark = darkColorScheme(
 
 /** Softer, rounder shapes than the Material defaults. */
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(11.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
 /** Material type scale with a bit more weight on titles; the font stays the system font. */
@@ -66,10 +66,10 @@ private fun appTypography(family: androidx.compose.ui.text.font.FontFamily): Typ
         headlineLarge = t.headlineLarge.copy(fontWeight = FontWeight.SemiBold),
         headlineMedium = t.headlineMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
         headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Medium, fontSize = 20.sp),
+        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Medium),
         titleSmall = t.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = t.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        labelLarge = t.labelLarge.copy(fontWeight = FontWeight.Medium),
     )
 }
 
@@ -153,10 +153,12 @@ fun schemeFromSeed(seed: Int, dark: Boolean): androidx.compose.material3.ColorSc
 fun AdvNotesTheme(content: @Composable () -> Unit) {
     val settings by com.advnotes.app.AdvNotesApp.instance.settings.state.collectAsState()
     val wantDark = when (settings.themeMode) { "LIGHT" -> false; "DARK" -> true; else -> isSystemInDarkTheme() }
+    val theme = APP_THEMES.firstOrNull { it.key == settings.editorTheme }
     val editor = EDITOR_THEMES.firstOrNull { it.key == settings.editorTheme }?.variant(wantDark)
-    val dark = editor?.dark ?: wantDark            // dark-only editor themes stay dark
+    val dark = theme?.lightInk ?: editor?.dark ?: wantDark            // dark-only editor themes stay dark
     val ctx = LocalContext.current
     val scheme = when {
+        theme != null -> schemeFor(theme)
         editor != null -> schemeFor(editor)
         settings.themeSeed != 0 -> schemeFromSeed(settings.themeSeed, dark)
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
@@ -173,7 +175,7 @@ fun AdvNotesTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    androidx.compose.runtime.CompositionLocalProvider(LocalAppDark provides dark) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppDark provides dark, LocalAppTheme provides theme) {
         MaterialTheme(colorScheme = scheme, typography = appTypography(family), shapes = AppShapes, content = content)
     }
 }

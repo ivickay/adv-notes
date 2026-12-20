@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +67,7 @@ fun AddColorButton(size: Dp = 30.dp, onClick: () -> Unit) {
     Box(
         Modifier.size(size).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Default.Add, tr("More colours…"), Modifier.size(size * 0.6f)) }
+    ) { Icon(L.Add, tr("More colours…"), Modifier.size(size * 0.6f)) }
 }
 
 /**
