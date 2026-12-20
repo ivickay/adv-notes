@@ -72,12 +72,12 @@ internal fun StickerPicture(key: String, size: Dp, tint: Color, turn: Int = 0, f
 
 /** One sticker to pick. Holding one of the student's own offers to remove it. */
 @Composable
-private fun StickerButton(key: String, tool: ToolState, named: Boolean, onPick: () -> Unit) {
+private fun StickerButton(key: String, tool: ToolState, named: Boolean, modifier: Modifier = Modifier, onPick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val on = tool.sticker == key
     var menu by remember { mutableStateOf(false) }
     Column(
-        (if (named) Modifier.width(84.dp) else Modifier.size(42.dp)).clip(RoundedCornerShape(12.dp)).background(if (on) cs.primaryContainer else Color.Transparent)
+        modifier.then(if (named) Modifier.width(84.dp) else Modifier.size(42.dp)).clip(RoundedCornerShape(12.dp)).background(if (on) cs.primaryContainer else Color.Transparent)
             .combinedClickable(onClick = onPick, onLongClick = if (key.startsWith(Stickers.MINE)) ({ menu = true }) else null)
             .semantics { contentDescription = stickerName(key) }.padding(vertical = if (named) 6.dp else 0.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
@@ -94,7 +94,7 @@ private fun StickerButton(key: String, tool: ToolState, named: Boolean, onPick: 
 @Composable
 internal fun StickerStrip(tool: ToolState, onChange: (ToolState) -> Unit) {
     val mine by StickerBook.all.collectAsState()
-    (mine.map { Stickers.MINE + it.id } + Part.entries.map { it.name }).forEach { k -> StickerButton(k, tool, named = false) { onChange(tool.copy(sticker = k)) } }
+    (mine.map { Stickers.MINE + it.id } + Part.entries.map { it.name }).forEach { k -> StickerButton(k, tool, named = false, Modifier.keepInView(tool.sticker == k, tool.sticker)) { onChange(tool.copy(sticker = k)) } }
 }
 
 /** All stickers with their names. */

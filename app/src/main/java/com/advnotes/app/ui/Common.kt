@@ -60,14 +60,6 @@ fun ColorDot(color: Int, selected: Boolean, size: Dp = 30.dp, onClick: () -> Uni
     }
 }
 
-val PEN_COLORS = listOf(
-    0xFF1A1A1A, 0xFF1F3FBF, 0xFFD62828, 0xFF138A36, 0xFF7B2CBF, 0xFFE85D04, 0xFF6C757D, 0xFFFFFFFF,
-).map { it.toInt() }
-
-val HIGHLIGHTER_COLORS = listOf(
-    0x66FFE14D, 0x6656E39F, 0x66FF7EB6, 0x6674C0FC, 0x66FFA94D, 0x66B197FC,
-).map { it.toInt() }
-
 /** Spoken name for a colour swatch: "Colour #RRGGBB" (plus "see-through" when it has alpha). */
 fun colorDescription(color: Int): String {
     val hex = "#%06X".format(color and 0xFFFFFF)

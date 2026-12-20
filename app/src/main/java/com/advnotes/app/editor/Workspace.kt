@@ -695,7 +695,7 @@ private fun FloatingTools(h: PaneHandle, frame: Rect, settings: com.advnotes.app
     }
 }
 
-/** The toolbar along [dock]; its dots carry it to another edge. */
+/** The toolbar along [dock]; held and pulled, it goes to another edge. */
 @Composable
 private fun EditorRail(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, onAt: (Offset?) -> Unit) {
     val app = AdvNotesApp.instance
@@ -705,11 +705,10 @@ private fun EditorRail(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, onA
     val last = remember { arrayOfNulls<Offset>(1) }   // not [at]: the last move may not have been drawn yet when the pen lifts
     ToolBar(
         tool, onChange = h.vm::setTool, dock = dock,
-        grip = {
-            DragGrip(tr("Move toolbar (drag to an edge)"), onTap = {}, onDragStart = { last[0] = it; onAt(it) }, onDrag = { last[0] = it; onAt(it) },
-                onDragEnd = { last[0]?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; onAt(null) },
-                rotate = dock == Dock.TOP || dock == Dock.BOTTOM)
-        },
+        mover = Modifier.holdToMove(
+            onStart = { last[0] = it; onAt(it) }, onDrag = { last[0] = it; onAt(it) },
+            onEnd = { last[0]?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; onAt(null) },
+        ),
         canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = h.vm::undo, onRedo = h.vm::redo,
         onImage = { h.pickImage() }, onRecord = { h.record() }, aiLasso = aiOn,
     )

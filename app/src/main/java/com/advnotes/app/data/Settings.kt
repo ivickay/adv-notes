@@ -117,6 +117,10 @@ data class AppSettings(
     val listView: Boolean = false,
     /** The theme's landscape behind pages, tabs and screens. */
     val scenery: Boolean = true,
+    /** The five colours beside the pen and the highlighter, and the student's own sets (ui/Palettes.kt); "" is the first palette. */
+    val penColors: String = "",
+    val markerColors: String = "",
+    val myPalettes: String = "",
 )
 
 /**
@@ -196,6 +200,9 @@ class SettingsStore(context: Context) {
         appName = prefs.getString("appName", null) ?: DEFAULT_NAME,
         listView = prefs.getBoolean("listView", false),
         scenery = prefs.getBoolean("scenery", true),
+        penColors = prefs.getString("penColors", null) ?: "",
+        markerColors = prefs.getString("markerColors", null) ?: "",
+        myPalettes = prefs.getString("myPalettes", null) ?: "",
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -239,6 +246,9 @@ class SettingsStore(context: Context) {
             .putString("appName", s.appName)
             .putBoolean("listView", s.listView)
             .putBoolean("scenery", s.scenery)
+            .putString("penColors", s.penColors)
+            .putString("markerColors", s.markerColors)
+            .putString("myPalettes", s.myPalettes)
             .apply()
         _state.value = s
     }

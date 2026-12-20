@@ -92,6 +92,8 @@ enum class BarItem(private val en: String, val icon: ImageVector, val tool: Tool
 
     /** Shown to the user, in the app language. */
     val label: String get() = tr(en)
+    /** Always at the start of the bar, where it never scrolls away. */
+    val pinned get() = this == UNDO || this == REDO
 }
 
 data class BarSlot(val item: BarItem, val shown: Boolean = true)
@@ -396,9 +398,9 @@ internal fun CustomiseDialog(tool: ToolState, onDismiss: () -> Unit) {
                         Icon(L.DragIndicator, tr("Move {0}", what), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (!mine) {
-                        val slots = ToolbarLayout.parse(s.toolbarItems)
+                        val slots = ToolbarLayout.parse(s.toolbarItems).filter { !it.item.pinned }
                         fun save(l: List<BarSlot>) = app.settings.update { it.copy(toolbarItems = ToolbarLayout.write(l)) }
-                        ReorderList(slots, { it.item }, { a, b -> save(ToolbarLayout.moved(ToolbarLayout.parse(app.settings.state.value.toolbarItems), a, b)) }) { slot, handle ->
+                        ReorderList(slots, { it.item }, { a, b -> save(ToolbarLayout.moved(ToolbarLayout.parse(app.settings.state.value.toolbarItems).filter { !it.item.pinned }, a, b)) }) { slot, handle ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Handle(handle, slot.item.label)
                                 Icon(slot.item.icon, null); Spacer(Modifier.width(14.dp))

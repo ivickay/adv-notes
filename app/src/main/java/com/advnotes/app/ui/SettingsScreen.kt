@@ -184,7 +184,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
             }
 
             if (on("layout")) SettingsGroup(tr("Layout"), L.Dashboard) {
-                FieldLabel(tr("Toolbar position"), tr("You can also drag the ⠿ handle on the toolbar to an edge."))
+                FieldLabel(tr("Toolbar position"), tr("You can also hold the toolbar and pull it to an edge."))
                 Segmented(listOf("TOP" to tr("Top"), "BOTTOM" to tr("Bottom"), "LEFT" to tr("Left"), "RIGHT" to tr("Right")), s.toolbarDock,
                     { k -> app.settings.update { it.copy(toolbarDock = k) } })
                 FieldLabel(tr("Tools panel on tablets"))

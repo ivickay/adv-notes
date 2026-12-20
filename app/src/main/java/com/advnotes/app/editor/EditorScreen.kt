@@ -114,8 +114,9 @@ import com.advnotes.app.ink.ToolState
 import com.advnotes.app.model.Page
 import com.advnotes.app.model.TextBox
 import com.advnotes.app.ui.ColorDot
-import com.advnotes.app.ui.HIGHLIGHTER_COLORS
-import com.advnotes.app.ui.PEN_COLORS
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import com.advnotes.app.ui.PaperPicker
 import com.advnotes.app.tools.NotebookTool
 import com.advnotes.app.tools.ToolHost
@@ -842,13 +843,61 @@ fun DragGrip(
     }
 }
 
+/** Scrolls this to where it can be seen well, with a neighbour on either side, when it is [on] and whenever one of [keys] changes. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.keepInView(on: Boolean, vararg keys: Any?): Modifier {
+    val me = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val d = LocalDensity.current
+    LaunchedEffect(on, *keys) { if (on) with(d) { me.bringIntoView(androidx.compose.ui.geometry.Rect(-46.dp.toPx(), -46.dp.toPx(), 88.dp.toPx(), 88.dp.toPx())) } }
+    return this.then(Modifier.bringIntoViewRequester(me))
+}
+
+/**
+ * Hold anywhere on this and pull to move it. Positions are in root coordinates. Until the hold has lasted long enough
+ * everything on it works as usual; from then on it gets nothing more of this touch.
+ */
+@Composable
+internal fun Modifier.holdToMove(onStart: (Offset) -> Unit, onDrag: (Offset) -> Unit, onEnd: () -> Unit): Modifier {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val start by androidx.compose.runtime.rememberUpdatedState(onStart); val drag by androidx.compose.runtime.rememberUpdatedState(onDrag); val end by androidx.compose.runtime.rememberUpdatedState(onEnd)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    return this.onGloballyPositioned { origin = it.positionInRoot() }.pointerInput(Unit) {
+        val first = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = first)
+            // Null when the hold lasted: neither let go nor moved on.
+            val broken = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val e = awaitPointerEvent(first); val c = e.changes.firstOrNull { it.id == down.id }
+                    if (c == null || !c.pressed || e.changes.size > 1 || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                }
+                true
+            }
+            if (broken != null) return@awaitEachGesture
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            var moving = false
+            try {
+                while (true) {
+                    val e = awaitPointerEvent(first); val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                    e.changes.forEach { it.consume() }
+                    if (!c.pressed) break
+                    if (!moving && (c.position - down.position).getDistance() > viewConfiguration.touchSlop) { moving = true; start(origin + c.position) }
+                    else if (moving) drag(origin + c.position)
+                }
+            } finally { if (moving) end() }
+        }
+    }
+}
+
 /** The pen toolbar. Horizontal when docked top/bottom, vertical on the sides; icons are centred. */
 @Composable
 internal fun ToolBar(
     tool: ToolState,
     onChange: (ToolState) -> Unit,
     dock: Dock,
-    grip: @Composable () -> Unit,
+    /** Lets the bar be carried to another edge. */
+    mover: Modifier,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
@@ -864,19 +913,23 @@ internal fun ToolBar(
     var customise by remember { mutableStateOf(false) }
     val barItems = AdvNotesApp.instance.settings.state.collectAsState().value.toolbarItems
     if (customise) CustomiseDialog(tool) { customise = false }
+    // Undo and redo stay where they are while the tools beside them scroll.
+    val pinned: @Composable () -> Unit = {
+        BarButton(BarItem.UNDO.icon, BarItem.UNDO.label, enabled = canUndo, onClick = onUndo)
+        BarButton(BarItem.REDO.icon, BarItem.REDO.label, enabled = canRedo, onClick = onRedo)
+    }
+    val scroll = rememberScrollState()
     val items: @Composable () -> Unit = {
-        grip()
         // Stickers start with choosing one.
         fun pick(t: Tool) { if (tool.tool == t) { optionsAt = "tool" } else { optionsAt = if (t == Tool.STICKER) "tool" else null; onChange(tool.copy(tool = t)) } }
         ToolbarLayout.parse(barItems).forEach { (item, shown) ->
-            if (!shown || (item == BarItem.AI_LASSO && !aiLasso)) return@forEach
+            if (!shown || item.pinned || (item == BarItem.AI_LASSO && !aiLasso)) return@forEach
             key(item) {
                 when (item) {
-                    BarItem.UNDO -> BarButton(item.icon, item.label, enabled = canUndo, onClick = onUndo)
-                    BarItem.REDO -> BarButton(item.icon, item.label, enabled = canRedo, onClick = onRedo)
                     BarItem.IMAGE -> BarButton(item.icon, item.label, onClick = onImage)
                     BarItem.RECORD -> BarButton(item.icon, item.label, onClick = onRecord)
-                    else -> Box {
+                    // The options of the tool just picked take room from the bar; it must not end up behind them.
+                    else -> Box(Modifier.keepInView(tool.tool == item.tool, scroll.viewportSize, scroll.maxValue)) {
                         val t = item.tool!!
                         BarButton(item.icon, item.label, selected = tool.tool == t) { pick(t) }
                         if (tool.tool == t) ToolOptionsPopup(optionsAt == "tool", tool, onChange) { optionsAt = null }
@@ -889,13 +942,10 @@ internal fun ToolBar(
     val options: @Composable () -> Unit = {
         when (tool.tool) {
             Tool.PEN, Tool.LINE, Tool.SHAPE, Tool.TEXT -> {
-                PEN_COLORS.forEach { c -> ColorDot(c, c == tool.penColor) { onChange(tool.copy(penColor = c)) } }
-                com.advnotes.app.ui.CustomColorDots(tool.penColor) { c -> onChange(tool.copy(penColor = c)) }
+                com.advnotes.app.ui.PaletteDots(tool.penColor, marker = false) { c -> onChange(tool.copy(penColor = c)) }
             }
             Tool.HIGHLIGHTER -> {
-                HIGHLIGHTER_COLORS.forEach { c -> ColorDot(c, c == tool.hlColor) { onChange(tool.copy(hlColor = c)) } }
-                // highlighter keeps its see-through look
-                com.advnotes.app.ui.CustomColorDots(tool.hlColor, withAlpha = { (it and 0xFFFFFF) or 0x66000000 }) { c -> onChange(tool.copy(hlColor = c)) }
+                com.advnotes.app.ui.PaletteDots(tool.hlColor, marker = true) { c -> onChange(tool.copy(hlColor = c)) }
             }
             Tool.ERASER -> if (!vertical) EraserMode.entries.forEach { m ->
                 FilterChip(m == tool.eraserMode, { onChange(tool.copy(eraserMode = m)) },
@@ -917,13 +967,13 @@ internal fun ToolBar(
     // Stays put at the end of the bar while the tools scroll.
     val gear: @Composable () -> Unit = { BarButton(L.Settings, tr("Customise tools")) { customise = true } }
     val line = MaterialTheme.colorScheme.outlineVariant
-    val scroll = rememberScrollState()
     val optionScroll = rememberScrollState()
     // A rail along the whole edge, part of the frame around the page. The options get the space they need, up to
     // about half of it; the tools scroll in what is left.
-    BoxWithConstraints(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
+    BoxWithConstraints(mover.background(MaterialTheme.colorScheme.surfaceContainer).semantics { contentDescription = tr("Toolbar (hold and drag to move it)") }) {
         val room = if (vertical) maxHeight else maxWidth
         if (vertical) Column(Modifier.width(52.dp).fillMaxHeight().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            pinned()
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.weight(1f, fill = false)) {
                     Column(Modifier.verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) { items() }
@@ -938,6 +988,7 @@ internal fun ToolBar(
             }
             gear()
         } else Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            pinned()
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.CenterStart) {
                     Row(Modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { items() }
@@ -1035,7 +1086,7 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                         StickerGrid(tool) { onChange(tool.copy(sticker = it)); onDismiss() }
                         ValueRow(tr("Size"), "${tool.stickerSize.roundToInt()}")
                         Slider(tool.stickerSize, { onChange(tool.copy(stickerSize = (it / 10).roundToInt() * 10f)) }, Modifier.semantics { contentDescription = tr("Sticker size") }, valueRange = 40f..160f)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PEN_COLORS.forEach { c -> ColorDot(c, c == tool.penColor) { onChange(tool.copy(penColor = c)) } } }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { com.advnotes.app.ui.PaletteDots(tool.penColor, marker = false) { c -> onChange(tool.copy(penColor = c)) } }
                     }
                 }
                 if (tool.tool == Tool.SHAPE) {
@@ -1091,7 +1142,7 @@ private fun SelectionBar(
         if (canEditText) BarAction(tr("Edit text"), onClick = onEditText) else null,
         if (hasItems) BarAction(tr("Colour"), panel = { close ->
             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PEN_COLORS.forEach { c -> ColorDot(c, false) { onColor(c); close() } }
+                com.advnotes.app.ui.Palettes.now(AdvNotesApp.instance.settings.state.value, false).forEach { c -> ColorDot(c, false) { onColor(c); close() } }
                 com.advnotes.app.ui.CustomColorDots(null) { c -> onColor(c); close() }
             }
         }) else null,
@@ -1200,7 +1251,7 @@ private fun TextBoxEditor(e: TextEdit, v: InkCanvasView, areaW: Int, onChange: (
                     }
                 }
             }
-            PEN_COLORS.take(6).forEach { c -> Box(Modifier.padding(horizontal = 2.dp)) { ColorDot(c, c == e.color, 26.dp) { onChange(cur.copy(color = c)) } } }
+            com.advnotes.app.ui.Palettes.now(AdvNotesApp.instance.settings.state.value, false).forEach { c -> Box(Modifier.padding(horizontal = 2.dp)) { ColorDot(c, c == e.color, 26.dp) { onChange(cur.copy(color = c)) } } }
             com.advnotes.app.ui.CustomColorDots(e.color, 26.dp) { c -> onChange(cur.copy(color = c)) }
             IconButton(onClick = { onChange(cur.copy(text = "")); onDone() }) { Icon(L.Delete, tr("Delete")) }
             IconButton(onClick = onDone) { Icon(L.Check, tr("Done")) }

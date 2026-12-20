@@ -676,7 +676,7 @@ class UiSnapshots {
         rule.waitForIdle()
         val bar = com.advnotes.app.editor.ToolbarLayout.parse(app.settings.state.value.toolbarItems)
         assertTrue("Line is hidden", !bar.single { it.item == com.advnotes.app.editor.BarItem.LINE }.shown)
-        assertTrue("Pen moved down", bar.indexOfFirst { it.item == com.advnotes.app.editor.BarItem.PEN } == 3)
+        assertTrue("Pen moved down", bar.indexOfFirst { it.item == com.advnotes.app.editor.BarItem.PEN } == 1)
         rule.onNodeWithText("Done").performClick(); rule.waitForIdle()
         assertTrue(rule.onAllNodesWithContentDescription("Line").fetchSemanticsNodes().isEmpty())
         // The box moves to another edge by its first button, and folds.
@@ -877,10 +877,10 @@ class UiSnapshots {
         rule.waitForIdle()
         rule.onNodeWithText("Lab").performClick()
         rule.waitForIdle()
-        // drag the toolbar handle to the left edge
-        rule.onNode(androidx.compose.ui.test.hasContentDescription("Move toolbar (drag to an edge)")).performTouchInput {
-            down(center); moveBy(androidx.compose.ui.geometry.Offset(-40f, 300f)); moveBy(androidx.compose.ui.geometry.Offset(-200f, 300f)); up()
-        }
+        // hold the toolbar and pull it to the left edge
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Toolbar (hold and drag to move it)")).performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Toolbar (hold and drag to move it)")).performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(-40f, 300f)); moveBy(androidx.compose.ui.geometry.Offset(-700f, 300f)); up() }
         rule.waitForIdle()
         assertEquals("LEFT", app.settings.state.value.toolbarDock)
         // open the calculator and drag the panel to the left side
@@ -893,9 +893,9 @@ class UiSnapshots {
         assertEquals("LEFT", app.settings.state.value.panelSide)
         snap("18_moved_bars")
         // and the toolbar to the bottom
-        rule.onNode(androidx.compose.ui.test.hasContentDescription("Move toolbar (drag to an edge)")).performTouchInput {
-            down(center); moveBy(androidx.compose.ui.geometry.Offset(300f, 1000f)); moveBy(androidx.compose.ui.geometry.Offset(100f, 1500f)); up()
-        }
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Toolbar (hold and drag to move it)")).performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Toolbar (hold and drag to move it)")).performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(300f, 1000f)); moveBy(androidx.compose.ui.geometry.Offset(100f, 1500f)); up() }
         rule.waitForIdle()
         assertEquals("BOTTOM", app.settings.state.value.toolbarDock)
         snap("19_toolbar_bottom")
@@ -1043,25 +1043,65 @@ class UiSnapshots {
         snap("52_text_box_selected")
     }
 
-    /** ＋ after the colour dots opens the picker; a hex colour becomes the pen colour and a recent colour. */
+    /** Five colours: the one in use opens the picker and is replaced there; extra colours are kept in it; palettes change all five. */
     @Test
     @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
-    fun colorPicker() {
+    fun fiveColours() {
         val app = AdvNotesApp.instance
+        app.settings.update { it.copy(toolbarDock = "RIGHT", editorTheme = "forest") }
         runBlocking { app.repo.save(Notebook(title = "Colours", paper = PaperStyle.PLAIN)) }
-        rule.waitForIdle()
-        rule.onNodeWithText("Colours").performClick()
-        rule.waitForIdle()
-        rule.onAllNodesWithContentDescription("More colours…")[0].performClick()
-        rule.waitForIdle()
+        rule.waitForIdle(); rule.onNodeWithText("Colours").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        fun dot(hex: String) = rule.onNode(androidx.compose.ui.test.hasContentDescription("Colour $hex"))
+        dot("#D62828").performClick(); settle()
+        assertEquals(0xFFD62828.toInt(), v.tool.penColor)
+        assertTrue("one tap only takes it", rule.onAllNodes(androidx.compose.ui.test.hasText("Pick a colour")).fetchSemanticsNodes().isEmpty())
+        dot("#D62828").performClick(); settle()
+        rule.onNode(androidx.compose.ui.test.hasText("Hex", substring = true).and(androidx.compose.ui.test.hasSetTextAction())).performTextReplacement("#E91E63")
+        rule.onNodeWithContentDescriptionCompat("Store this colour"); settle()
         snap("55_color_picker")
-        rule.onNode(androidx.compose.ui.test.hasText("Hex", substring = true).and(androidx.compose.ui.test.hasSetTextAction()))
-            .performTextReplacement("#E91E63")
-        click("Select")
-        rule.waitForIdle()
-        val vm = findCanvas(rule.activity.window.decorView)!!.tool
-        assertEquals(0xFFE91E63.toInt(), vm.penColor)
+        click("Select"); settle()
+        assertEquals(0xFFE91E63.toInt(), v.tool.penColor)
+        assertEquals(listOf(0xFF1A1A1A, 0xFF1F3FBF, 0xFFE91E63, 0xFF138A36, 0xFF7B2CBF).map { it.toInt() }, com.advnotes.app.ui.Palettes.now(app.settings.state.value, false))
         assertEquals(0xFFE91E63.toInt(), com.advnotes.app.ui.CustomColors.list.first())
+        // All five at once, after keeping the ones made here.
+        rule.onNodeWithContentDescriptionCompat("Colour palettes"); settle(); snap("175_palettes")
+        rule.onNodeWithText("Keep my five as a palette").performClick(); settle()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Palette: Autumn")).performScrollTo().performClick(); settle()
+        assertEquals(com.advnotes.app.ui.Palettes.PEN.first { it.label == "Autumn" }.colors[2], v.tool.penColor)
+        rule.onNodeWithContentDescriptionCompat("Colour palettes"); settle()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Palette: Mine 1")).performClick(); settle()
+        assertEquals(0xFFE91E63.toInt(), v.tool.penColor)
+        // The highlighter has its own five, all see-through.
+        rule.onNodeWithContentDescriptionCompat("Highlighter"); settle(); snap("176_marker")
+        assertTrue(com.advnotes.app.ui.Palettes.now(app.settings.state.value, true).all { it ushr 24 == 0x66 })
+        assertTrue(com.advnotes.app.ui.Palettes.PEN.size >= 10 && com.advnotes.app.ui.Palettes.MARKERS.size >= 10)
+        (com.advnotes.app.ui.Palettes.PEN + com.advnotes.app.ui.Palettes.MARKERS).forEach { assertEquals(it.label, 5, it.colors.toSet().size) }
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean", penColors = "", markerColors = "", myPalettes = "") }
+        rule.runOnUiThread { com.advnotes.app.ui.CustomColors.remove(0xFFE91E63.toInt()) }
+    }
+
+    /** Whatever tool is picked stays in sight although its options take room, and undo and redo never move. */
+    @Test
+    @Config(sdk = [34], qualifiers = "w1000dp-h560dp-land-xhdpi")
+    fun pickedToolStaysInSight() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(toolbarDock = "RIGHT") }
+        runBlocking { app.repo.save(Notebook(title = "Short", paper = PaperStyle.PLAIN)) }
+        rule.waitForIdle(); rule.onNodeWithText("Short").performClick(); settle()
+        fun at(d: String) = rule.onNode(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNode().boundsInRoot
+        val undo = at("Undo"); val redo = at("Redo")
+        assertTrue(undo.bottom <= redo.top + 1f)
+        for (t in listOf("Stickers", "Shapes", "Text", "Line", "Highlighter", "Pen", "Lasso", "Stickers", "Pen")) {
+            rule.onNode(androidx.compose.ui.test.hasContentDescription(t)).performScrollTo().performClick(); settle()
+            val b = at(t)   // clipped to what can be seen
+            assertEquals("$t is all there: $b", 80f, b.height, 1f)
+            assertTrue("$t below redo", b.top >= redo.bottom - 1f)
+            assertEquals(undo, at("Undo")); assertEquals(redo, at("Redo"))
+            if (t == "Stickers") { snap("177_short_stickers"); rule.onAllNodesWithContentDescription("Lamp").let { it[it.fetchSemanticsNodes().size - 1] }.performScrollTo().performClick(); settle() }
+        }
+        snap("178_short_pen")
+        app.settings.update { it.copy(toolbarDock = "TOP") }
     }
 
     /** Appearance: dark theme, a preset palette and a bundled font apply to the whole app. */
@@ -1329,7 +1369,7 @@ class UiSnapshots {
             waitForPictures()
             snap("112_ai_lasso_solution")
             // Reaching the lasso choice may have scrolled the toolbar.
-            rule.onNode(androidx.compose.ui.test.hasContentDescription("Undo")).performScrollTo().performClick()
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Undo")).performClick()
             waitFor("undo") { v.page.images.isEmpty() }
 
             // Drawing fails: the answer still arrives, as text without tags.

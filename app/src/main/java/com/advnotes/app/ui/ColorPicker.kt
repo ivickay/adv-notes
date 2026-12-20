@@ -5,6 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -43,9 +47,9 @@ import androidx.compose.ui.unit.dp
 import com.advnotes.app.AdvNotesApp
 import com.advnotes.app.i18n.tr
 
-/** Colours the user picked with the colour picker, newest first (kept on this device). */
+/** The user's extra colours, newest first (kept on this device): the shelf in the colour picker. */
 object CustomColors {
-    private const val MAX = 8
+    private const val MAX = 24
     private val prefs get() = AdvNotesApp.instance.getSharedPreferences("custom_colors", Context.MODE_PRIVATE)
     val list = mutableStateListOf<Int>().apply {
         runCatching { prefs.getString("list", "")!!.split(',').filter { it.isNotBlank() }.map { it.toLong(16).toInt() } }
@@ -57,6 +61,10 @@ object CustomColors {
         val c = color or 0xFF000000.toInt()
         list.remove(c); list.add(0, c)
         while (list.size > MAX) list.removeAt(list.size - 1)
+        save()
+    }
+    fun remove(color: Int) { list.remove(color); save() }
+    private fun save() {
         prefs.edit().putString("list", list.joinToString(",") { Integer.toHexString(it) }).apply()
     }
 }
@@ -77,14 +85,14 @@ fun AddColorButton(size: Dp = 30.dp, onClick: () -> Unit) {
 @Composable
 fun CustomColorDots(selected: Int?, size: Dp = 30.dp, withAlpha: (Int) -> Int = { it }, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    CustomColors.list.forEach { c -> val v = withAlpha(c); ColorDot(v, v == selected, size) { onPick(v) } }
+    CustomColors.list.take(6).forEach { c -> val v = withAlpha(c); ColorDot(v, v == selected, size) { onPick(v) } }
     AddColorButton(size) { open = true }
     if (open) ColorPickerDialog(selected ?: 0xFF1F3FBF.toInt(), onDismiss = { open = false }) { c ->
         open = false; CustomColors.add(c); onPick(withAlpha(c))
     }
 }
 
-/** Hue/saturation/brightness picker with a hex field. Returns an opaque colour. */
+/** Hue/saturation/brightness picker with a hex field and the shelf of extra colours: tap one to use it, hold it to remove it. Returns an opaque colour. */
 @Composable
 fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial or 0xFF000000.toInt(), it) } }
@@ -100,7 +108,7 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
         onDismissRequest = onDismiss,
         title = { Text(tr("Pick a colour")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 // saturation (left → right) × brightness (top → bottom) for the current hue
                 Box(
                     Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(12.dp))
@@ -142,6 +150,19 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
                         singleLine = true, label = { Text("Hex") }, modifier = Modifier.width(160.dp),
                     )
                 }
+                Text(tr("My colours"), style = MaterialTheme.typography.labelLarge)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CustomColors.list.forEach { c -> Box {
+                        var menu by remember(c) { mutableStateOf(false) }
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(c)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                            .combinedClickable(onClick = { onPick(c) }, onLongClick = { menu = true }).semantics { contentDescription = tr("My colour {0}", toHex(c)) })
+                        PanelMenu(menu, { menu = false }) { PanelItem(tr("Remove"), L.Trash, danger = true) { menu = false; CustomColors.remove(c) } }
+                    } }
+                    Box(Modifier.size(36.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape).clickable { CustomColors.add(color) }, contentAlignment = Alignment.Center) {
+                        Icon(L.Add, tr("Store this colour"), Modifier.size(20.dp))
+                    }
+                }
+                if (CustomColors.list.isEmpty()) Text(tr("Press + to store the colour above, so it's here next time."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(onClick = { onPick(color) }) { Text(tr("Select")) } },
