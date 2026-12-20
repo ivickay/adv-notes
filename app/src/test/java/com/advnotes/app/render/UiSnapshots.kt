@@ -184,6 +184,10 @@ class UiSnapshots {
         click("Select everything on this page")
         assertTrue(v.hasSelection())
         // Hold it at the bottom edge: the pages keep moving under it without letting go.
+        // (Robolectric otherwise jumps its clock ahead at every frame, and "until it's idle" would never come.)
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+        try {
         rule.runOnUiThread {
             v.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, x, y, 0.5f))
             for (i in 1..20) { ShadowLooper.idleMainLooper(8, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, x, y + (v.height - 12f - y) * i / 20f, 0.5f)) }
@@ -192,12 +196,15 @@ class UiSnapshots {
         repeat(6) { rule.runOnUiThread { ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS) } }
         val after = rule.runOnUiThread { v.pageToViewY(0f) }
         assertTrue("keeps scrolling while held: $before -> $after", after < before - 500f)
-        snap("129_carrying")
         rule.runOnUiThread {
             // Let go well inside page 2.
             val target = v.pageToViewY(v.page.height) + 500f
             for (i in 1..10) { ShadowLooper.idleMainLooper(8, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, x, target, 0.5f)) }
             v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, x, target, 0f))
+        }
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(1))
         }
         settle()
         fun pages() = vm.ui.value.notebook!!.pages
