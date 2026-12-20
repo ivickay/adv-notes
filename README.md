@@ -12,7 +12,7 @@ Circuit stickers that snap together, themes with a landscape behind your pages, 
 ![S Pen](https://img.shields.io/badge/made%20for-S%20Pen-1428A0)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-<img src="docs/readme/hero.jpg" width="900" alt="A notebook with a circuit drawn from stickers, in the Forest theme">
+<img src="docs/readme/demo.gif" width="900" alt="The AI lasso: circling working gets a red ring around the mistake, fixing it earns a gold star, and a circuit question gets a worked solution in handwriting">
 
 </div>
 
@@ -29,7 +29,7 @@ Circle a question to have it solved **in handwriting on the page**, with the dia
 <td width="50%"><img src="docs/readme/celebration.gif" alt="A gold star and confetti for a right answer"><br><img src="docs/readme/ai_mistake.jpg" width="100%" alt="A red circle around a wrong answer"></td>
 </tr>
 <tr>
-<td><img src="docs/readme/parts.jpg" alt="All circuit stickers"><img src="docs/readme/circuit_ui.jpg" alt="A circuit built with stickers"></td>
+<td><img src="docs/readme/hero.jpg" alt="A circuit built with stickers, in the Forest theme"><img src="docs/readme/parts.jpg" alt="All circuit stickers"></td>
 <td valign="top">
 
 ### ⚡ Circuit stickers that snap
