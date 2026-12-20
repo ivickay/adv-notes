@@ -84,7 +84,7 @@ fun ContextBar(target: Rect, area: IntSize, actions: List<BarAction>, more: List
     var size by remember { mutableStateOf(IntSize.Zero) }
     val gap = with(density) { 14.dp.toPx() }; val edge = with(density) { 8.dp.toPx() }; val tip = with(density) { 7.dp.toPx() }
     val above = target.top - size.height - gap > edge
-    val y = if (above) target.top - size.height - gap else (target.bottom + gap).coerceAtMost((area.height - size.height - edge).coerceAtLeast(edge))
+    val y = (if (above) target.top - size.height - gap else target.bottom + gap).coerceAtMost((area.height - size.height - edge).coerceAtLeast(edge))
     val mid = target.center.x.coerceIn(0f, area.width.toFloat())
     val x = (mid - size.width / 2f).coerceIn(edge, (area.width - size.width - edge).coerceAtLeast(edge))
     Box(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.alpha(if (size == IntSize.Zero) 0f else 1f)) {

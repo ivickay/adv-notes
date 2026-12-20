@@ -80,13 +80,16 @@ val APP_THEMES = listOf(
 
 fun schemeFor(t: AppTheme): ColorScheme {
     val bg = Color(t.bg); val ink = Color(t.ink); val accent = Color(t.accent); val on = Color(t.onAccent)
-    val rail = Color(t.rail); val panel = Color(t.panel); val card = Color(t.card); val high = Color(t.high); val sel = Color(t.selected)
+    val rail = Color(t.rail); val panel = Color(t.panel); val card = Color(t.card); val high = Color(t.high); // One shade off [panel]: Material picks a surface's text colour by looking its background up in the scheme.
+    val sel = Color(t.selected xor 1L)
+    // Chosen chips and the empty part of sliders, which have to show on every one of the theme's surfaces.
+    val chip = (if (t.lightInk) ink.copy(alpha = 0.2f) else accent.copy(alpha = 0.22f)).compositeOver(panel)
     val muted = Color(t.muted); val line = Color(t.line); val second = Color(t.second)
     val error = if (t.lightInk) Color(0xFFFFB4AB) else Color(0xFFA8201A)
     val errorBox = error.copy(alpha = 0.2f).compositeOver(panel)
     return if (t.lightInk) darkColorScheme(
         primary = accent, onPrimary = on, primaryContainer = sel, onPrimaryContainer = accent, inversePrimary = panel,
-        secondary = second, onSecondary = on, secondaryContainer = sel, onSecondaryContainer = accent,
+        secondary = second, onSecondary = on, secondaryContainer = chip, onSecondaryContainer = ink,
         tertiary = second, onTertiary = on, tertiaryContainer = sel, onTertiaryContainer = ink,
         background = bg, onBackground = ink, surface = bg, onSurface = ink, surfaceVariant = high, onSurfaceVariant = muted, surfaceTint = accent,
         inverseSurface = ink, inverseOnSurface = panel, error = error, onError = Color(0xFF5C0B07), errorContainer = errorBox, onErrorContainer = ink,
@@ -94,7 +97,7 @@ fun schemeFor(t: AppTheme): ColorScheme {
         surfaceContainerLowest = card, surfaceContainerLow = card, surfaceContainer = rail, surfaceContainerHigh = panel, surfaceContainerHighest = high,
     ) else lightColorScheme(
         primary = accent, onPrimary = on, primaryContainer = sel, onPrimaryContainer = accent, inversePrimary = panel,
-        secondary = second, onSecondary = Color.White, secondaryContainer = sel, onSecondaryContainer = accent,
+        secondary = second, onSecondary = Color.White, secondaryContainer = chip, onSecondaryContainer = ink,
         tertiary = second, onTertiary = Color.White, tertiaryContainer = sel, onTertiaryContainer = ink,
         background = bg, onBackground = ink, surface = bg, onSurface = ink, surfaceVariant = high, onSurfaceVariant = muted, surfaceTint = accent,
         inverseSurface = ink, inverseOnSurface = panel, error = error, onError = Color.White, errorContainer = errorBox, onErrorContainer = ink,

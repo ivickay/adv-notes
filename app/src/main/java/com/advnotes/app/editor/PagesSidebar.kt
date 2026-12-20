@@ -245,14 +245,13 @@ private fun PageItem(
                 },
         ) {
             img?.let { Image(it, tr("Page {0}", index + 1), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
-            IconButton(
-                onClick = onStar,
-                Modifier.align(Alignment.TopEnd).padding(3.dp).size(30.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape),
+            Box(
+                Modifier.align(Alignment.TopEnd).clickable(onClick = onStar).padding(6.dp).size(26.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape), contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (groups.isNotEmpty()) L.Star else L.StarBorder,
                     if (groups.isNotEmpty()) tr("Edit bookmark groups") else tr("Bookmark page"),
-                    Modifier.size(18.dp),
+                    Modifier.size(15.dp),
                     tint = groups.firstOrNull()?.let { Color(it.color).copy(alpha = 1f) }?.takeIf { groups.isNotEmpty() } ?: Color.White,
                 )
             }
@@ -263,10 +262,9 @@ private fun PageItem(
                     Modifier.align(Alignment.TopStart).padding(5.dp).size(24.dp).background(Color.White, CircleShape),
                     tint = if (picked) MaterialTheme.colorScheme.primary else Color.Gray,
                 )
-            } else if (onDelete != null) IconButton(
-                onClick = onDelete,
-                Modifier.align(Alignment.TopStart).padding(3.dp).size(30.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape),
-            ) { Icon(L.Delete, tr("Delete page {0}", index + 1), Modifier.size(18.dp), tint = Color.White) }
+            } else if (onDelete != null) Box(
+                Modifier.align(Alignment.TopStart).clickable(onClick = onDelete).padding(6.dp).size(26.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape), contentAlignment = Alignment.Center,
+            ) { Icon(L.Delete, tr("Delete page {0}", index + 1), Modifier.size(15.dp), tint = Color.White) }
             if (groups.isNotEmpty()) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
                 .semantics { contentDescription = tr("Bookmarked in: {0}", groups.joinToString(", ") { it.name }) }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 groups.forEach { g -> Box(Modifier.size(9.dp).background(Color(g.color), CircleShape).border(1.dp, Color.White, CircleShape)) }

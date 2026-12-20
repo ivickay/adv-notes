@@ -147,7 +147,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).selectable(s.appFont == key, role = Role.RadioButton) { app.settings.update { it.copy(appFont = key) } }.padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(s.appFont == key, null)
+                        RadioButton(s.appFont == key, null, Modifier.padding(end = 10.dp, top = 4.dp, bottom = 4.dp))
                         Text(tr(name), fontFamily = family, style = MaterialTheme.typography.bodyLarge)
                     }
                 }

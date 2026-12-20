@@ -271,7 +271,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     val dock = runCatching { Dock.valueOf(settings.toolbarDock) }.getOrDefault(Dock.TOP)
     val handle = ws.panes[ws.focused]
     // One set of bars around the page; they work on the notebook touched last.
-    val rail: @Composable () -> Unit = { if (handle != null) EditorRail(handle, dock, area, settings.aiEnabled, barAt) { barAt = it } }
+    val rail: @Composable () -> Unit = { if (handle != null) EditorRail(handle, dock, area, settings.aiEnabled) { barAt = it } }
     val leave = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -600,17 +600,17 @@ private fun FloatingTools(h: PaneHandle, frame: Rect, settings: com.advnotes.app
 
 /** The toolbar along [dock]; its dots carry it to another edge. */
 @Composable
-private fun EditorRail(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, at: Offset?, onAt: (Offset?) -> Unit) {
+private fun EditorRail(h: PaneHandle, dock: Dock, area: Rect, aiOn: Boolean, onAt: (Offset?) -> Unit) {
     val app = AdvNotesApp.instance
     val ui by h.vm.ui.collectAsState()
     val tool by h.vm.tool.collectAsState()
     val now by androidx.compose.runtime.rememberUpdatedState(area)
-    val atNow by androidx.compose.runtime.rememberUpdatedState(at)
+    val last = remember { arrayOfNulls<Offset>(1) }   // not [at]: the last move may not have been drawn yet when the pen lifts
     ToolBar(
         tool, onChange = h.vm::setTool, dock = dock,
         grip = {
-            DragGrip(tr("Move toolbar (drag to an edge)"), onTap = {}, onDragStart = { onAt(it) }, onDrag = { onAt(it) },
-                onDragEnd = { atNow?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; onAt(null) },
+            DragGrip(tr("Move toolbar (drag to an edge)"), onTap = {}, onDragStart = { last[0] = it; onAt(it) }, onDrag = { last[0] = it; onAt(it) },
+                onDragEnd = { last[0]?.let { p -> nearestSide(p, now).let { s -> app.settings.update { it.copy(toolbarDock = s.name) } } }; onAt(null) },
                 rotate = dock == Dock.TOP || dock == Dock.BOTTOM)
         },
         canUndo = ui.canUndo, canRedo = ui.canRedo, onUndo = h.vm::undo, onRedo = h.vm::redo,

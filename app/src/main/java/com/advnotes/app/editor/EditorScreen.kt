@@ -674,7 +674,7 @@ fun EditorScreen(
                         EditorViewModel.PaperScope.FROM_HERE to tr("This page and all after it (new pages too)"),
                     ).forEach { (k, label) ->
                         Row(Modifier.fillMaxWidth().selectable(scopeSel == k, role = Role.RadioButton) { scopeSel = k }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(scopeSel == k, null); Text(label)
+                            RadioButton(scopeSel == k, null, Modifier.padding(end = 10.dp, top = 4.dp, bottom = 4.dp)); Text(label)
                         }
                     }
                 }
@@ -712,7 +712,7 @@ fun EditorScreen(
                             Modifier.fillMaxWidth().selectable(nav == k, role = Role.RadioButton) { app.settings.update { it.copy(pageNav = k) }; showNav = false },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(nav == k, null)
+                            RadioButton(nav == k, null, Modifier.padding(end = 10.dp, top = 4.dp, bottom = 4.dp))
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
