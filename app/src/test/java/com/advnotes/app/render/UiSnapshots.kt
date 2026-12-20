@@ -1316,6 +1316,169 @@ class UiSnapshots {
         assert(kotlin.math.abs(cropped.x - 350f) < 12f && kotlin.math.abs(cropped.w - 450f) < 12f) { "box $cropped" }
     }
 
+    /** Films a scene for the project page: frames, and where taps and the pen were, for the overlays. */
+    private inner class Film(val prefix: String) {
+        var frame = 0
+        val log = StringBuilder()
+        init { out.listFiles { f -> f.name.startsWith(prefix + "_") }?.forEach { it.delete() } }
+        fun shot(n: Int = 1, step: Long = 100) = repeat(n) { if (step > 0) { ShadowLooper.idleMainLooper(step, TimeUnit.MILLISECONDS); rule.waitForIdle() }; grab("${prefix}_%04d".format(frame++)) }
+        fun tap(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
+            val b = node.fetchSemanticsNode().boundsInRoot
+            log.append("tap $frame ${b.center.x} ${b.center.y}\n")
+            shot(2, 60); node.performClick(); rule.waitForIdle(); shot(3, 90)
+        }
+        fun tap(desc: String) = tap(rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(desc)).let { it[it.fetchSemanticsNodes().size - 1] })
+        fun tapText(text: String) = tap(rule.onAllNodes(androidx.compose.ui.test.hasText(text)).let { it[it.fetchSemanticsNodes().size - 1] })
+        /** The pen through points in the view's own pixels. */
+        fun penView(v: InkCanvasView, pts: List<Pair<Float, Float>>, every: Int = 2) {
+            val loc = IntArray(2); rule.runOnUiThread { v.getLocationInWindow(loc) }
+            rule.runOnUiThread { v.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, pts[0].first, pts[0].second, 0.55f)) }
+            for (i in 1 until pts.size) {
+                rule.runOnUiThread { ShadowLooper.idleMainLooper(12, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, pts[i].first, pts[i].second, 0.55f)) }
+                if (i % every == 0 || i == pts.size - 1) { log.append("pen $frame ${pts[i].first + loc[0]} ${pts[i].second + loc[1]}\n"); grab("${prefix}_%04d".format(frame++)) }
+            }
+            rule.runOnUiThread { val l = pts.last(); v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, l.first, l.second, 0f)) }
+            rule.waitForIdle()
+        }
+        fun pen(v: InkCanvasView, page: List<Pair<Float, Float>>, every: Int = 2) = penView(v, page.map { v.pageToViewX(it.first) to v.pageToViewY(it.second) }, every)
+        /** Writes [strokes] stroke by stroke, as a hand would. */
+        fun write(v: InkCanvasView, strokes: List<com.advnotes.app.model.Stroke>, every: Int = 4) = strokes.forEach { s -> pen(v, (0 until s.count).map { s.x(it) to s.y(it) }, every) }
+        /** A finger dragging [node] by steps, filmed. */
+        fun drag(node: androidx.compose.ui.test.SemanticsNodeInteraction, steps: List<androidx.compose.ui.geometry.Offset>) {
+            val b = node.fetchSemanticsNode().boundsInRoot
+            var at = b.center
+            node.performTouchInput { down(center) }
+            log.append("finger $frame ${at.x} ${at.y}\n"); shot(2, 120)
+            for (d in steps) { node.performTouchInput { moveBy(d) }; at += d; log.append("finger $frame ${at.x} ${at.y}\n"); shot(1, 40) }
+            node.performTouchInput { up() }; rule.waitForIdle()
+        }
+        fun done() = File(out, "${prefix}_log.txt").writeText(log.toString())
+    }
+
+    private fun demoInk(k: String, color: Int = 0xFF1A1A1A.toInt()): List<com.advnotes.app.model.Stroke> {
+        val ink = org.json.JSONObject(javaClass.getResource("/demo_ink2.json")!!.readText())
+        return ink.getJSONArray(k).let { a -> (0 until a.length()).map { i ->
+            val xy = a.getJSONArray(i)
+            com.advnotes.app.model.Stroke(id = "$k$i", color = color, width = 3.2f, pts = FloatArray(xy.length() / 2 * 3) { j -> if (j % 3 == 2) 0.55f + 0.1f * kotlin.math.sin(j / 7f) else xy.getDouble(j / 3 * 2 + j % 3).toFloat() })
+        } }
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun readmeStickersFilm() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest") }
+        runBlocking { app.repo.save(Notebook(title = "Circuit analysis", paper = PaperStyle.PLAIN, pages = listOf(com.advnotes.app.model.Page(strokes = demoInk("c_title"))))) }
+        rule.waitForIdle(); rule.onNodeWithText("Circuit analysis").performClick(); settle()
+        val f = Film("stk")
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        rule.runOnUiThread { val vm = app.workspace.panes.values.first().vm; vm.setTool(vm.tool.value.copy(stickerSize = 120f)) }
+        f.shot(8)
+        fun part(name: String) { f.tap("Stickers"); f.shot(4); f.tap(name); f.shot(2) }
+        fun at(x: Float, y: Float, tx: Float = x, ty: Float = y) {
+            val pts = if (tx == x && ty == y) listOf(x to y, x + 0.4f to y) else (0..10).map { k -> (x + (tx - x) * k / 10) to (y + (ty - y) * k / 10) }
+            f.pen(v, pts, every = 1); f.shot(4)
+        }
+        part("Voltage source (AC)"); at(250f, 330f)
+        part("Resistor"); at(310f, 330f)
+        part("Inductor"); at(430f, 330f)
+        part("Capacitor"); at(550f, 330f, 552f, 400f)
+        part("Lamp"); at(550f, 450f, 490f, 452f)
+        part("Switch"); at(430f, 450f)
+        part("Wire"); at(310f, 450f, 190f, 333f)
+        assertEquals("closed", 0, com.advnotes.app.ink.Stickers.free(com.advnotes.app.ink.Stickers.ends(v.page.strokes)).size)
+        f.tap("Pen"); f.shot(25)
+        f.done()
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean") }
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun readmePalettesFilm() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest", penColors = "", myPalettes = "") }
+        runBlocking { app.repo.save(Notebook(title = "Thermodynamics", paper = PaperStyle.GRID)) }
+        rule.waitForIdle(); rule.onNodeWithText("Thermodynamics").performClick(); settle()
+        val f = Film("pal")
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        f.shot(6)
+        f.write(v, demoInk("p1"))
+        f.shot(4)
+        f.tap("Colour palettes"); f.shot(6); f.tap("Palette: Ocean"); f.shot(5)
+        f.tap("Colour #1167B1"); f.write(v, demoInk("p2"))
+        f.tap("Colour palettes"); f.shot(5); f.tap("Palette: Sunset"); f.shot(5)
+        f.tap("Colour #D1345B"); f.write(v, demoInk("p3"))
+        f.tap("Colour #E89A1C"); f.write(v, demoInk("p4"))
+        f.shot(25)
+        f.done()
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean", penColors = "") }
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun readmeThemesFilm() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT", editorTheme = "forest") }
+        val k = 2.2f
+        fun part(p: String, x: Float, y: Float, q: Int = 0) = com.advnotes.app.ink.Stickers.make(p, 80f * k, 0xFF1A1A1A.toInt(), 3f, q).map { it.translated(x, y) }
+        val c = part("DC_SOURCE", 150f, 700f, 1) + part("RESISTOR", 238f, 612f) + part("RESISTOR", 326f, 700f, 1) + part("WIRE", 238f, 788f)
+        val ink = demoInk("n_title") + demoInk("n_line") + demoInk("n1") + demoInk("n2") + demoInk("n3") + demoInk("n4") + c
+        val id = runBlocking { app.repo.save(Notebook(title = "Ohm's law", paper = PaperStyle.LEGAL, pages = listOf(com.advnotes.app.model.Page(strokes = ink)))).id }
+        val others = runBlocking { listOf("Signals and systems", "Thermodynamics").map { app.repo.save(Notebook(title = it, paper = PaperStyle.GRID)).id } }
+        rule.waitForIdle(); rule.onNodeWithText("Ohm's law").performClick(); settle()
+        rule.runOnUiThread { others.forEach { app.workspace.open(it) }; app.workspace.open(id) }; settle()
+        val f = Film("thm")
+        for (t in com.advnotes.app.ui.APP_THEMES) {
+            app.settings.update { it.copy(editorTheme = t.key) }; settle()
+            f.log.append("theme ${f.frame} ${t.name}\n"); f.shot(1, 0)
+        }
+        f.done()
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean") }
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun readmeTabsFilm() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(appName = "My Notes", pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest", listView = false) }
+        val circuits = com.advnotes.app.model.Folder(name = "Circuit analysis", color = 0xFF3FA66B.toInt())
+        val paperId = com.advnotes.app.model.newId()
+        app.repo.assetFile(paperId, "p.png").apply { parentFile?.mkdirs() }.outputStream().use { o -> javaClass.getResourceAsStream("/demo_paper.png")!!.copyTo(o) }
+        runBlocking {
+            app.repo.updateFolders { listOf(circuits, com.advnotes.app.model.Folder(name = "Signals and systems", color = 0xFFE0A030.toInt()), com.advnotes.app.model.Folder(name = "Thermodynamics", color = 0xFF4A7BE0.toInt()), com.advnotes.app.model.Folder(name = "Engineering maths", color = 0xFFB0508F.toInt())) }
+            app.repo.save(Notebook(id = paperId, title = "Past paper 2025", folder = circuits.id, pages = listOf(com.advnotes.app.model.Page(background = com.advnotes.app.model.PageBackground("p.png")))))
+            app.repo.save(Notebook(title = "Q3 attempt", folder = circuits.id, paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(strokes = demoInk("a_title")))))
+            app.repo.save(Notebook(title = "Lecture 7 - Thevenin and Norton equivalents", folder = circuits.id, paper = PaperStyle.LEGAL))
+            app.repo.save(Notebook(title = "Revision timetable", paper = PaperStyle.GRID))
+        }
+        rule.waitForIdle(); settle()
+        val f = Film("tab")
+        f.shot(10)
+        f.tap("Show as a list"); f.shot(8)
+        f.tapText("Circuit analysis"); f.shot(8)
+        f.tapText("Past paper 2025"); waitForPictures(); f.shot(6)
+        f.tap("Back"); f.shot(3)
+        f.tapText("Q3 attempt"); waitForPictures(); f.shot(8)
+        // Pull the paper's tab down to the right half.
+        f.drag(rule.onNode(androidx.compose.ui.test.hasContentDescription("Tab: Past paper 2025")), List(10) { androidx.compose.ui.geometry.Offset(190f, 85f) })
+        settle(); waitForPictures(); f.shot(8)
+        val paperId2 = app.workspace.second!!
+        val from = rule.runOnUiThread { app.workspace.panes[paperId2]!!.canvases[0]!! }
+        val to = rule.runOnUiThread { app.workspace.panes[app.workspace.first!!]!!.canvases[0]!! }
+        // Lasso the question with its circuit, and carry it to the notes.
+        f.tap("Lasso")
+        val l = 80f; val t = 120f; val r = 940f; val b = 610f
+        f.pen(from, (0..18).map { q -> (l + (r - l) * q / 18) to (t + (b - t) * q / 18) })
+        f.shot(6)
+        val fl = IntArray(2); val tl = IntArray(2); rule.runOnUiThread { from.getLocationInWindow(fl); to.getLocationInWindow(tl) }
+        val sx = from.pageToViewX(510f); val sy = from.pageToViewY(365f)
+        val ex = to.pageToViewX(520f) + tl[0] - fl[0]; val ey = to.pageToViewY(490f) + tl[1] - fl[1]
+        f.penView(from, (0..20).map { q -> (sx + (ex - sx) * q / 20) to (sy + (ey - sy) * q / 20) }, every = 1)
+        settle(); waitForPictures(); f.shot(6)
+        f.tap("Pen")
+        f.write(to, demoInk("a1")); f.write(to, demoInk("a2")); f.write(to, demoInk("a3"))
+        f.shot(25)
+        f.done()
+        runBlocking { app.repo.updateFolders { emptyList() } }
+        app.settings.update { it.copy(appName = com.advnotes.app.data.DEFAULT_NAME, toolbarDock = "TOP", editorTheme = "ocean", listView = false) }
+    }
+
     /** The animation for the project page: popular questions, the AI lasso picked from the toolbar and drawn round them. */
     @Test fun readmeLassoDemo() {
         val app = AdvNotesApp.instance

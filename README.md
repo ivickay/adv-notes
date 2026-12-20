@@ -29,7 +29,7 @@ Pick the AI lasso from the toolbar and draw it round a question. **Working that'
 <td width="50%"><img src="docs/readme/ai_lasso.gif" alt="The AI lasso picked from the toolbar: a red ring round a wrong answer, a gold star once it is fixed, and a solution written under a new question"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/readme/home_forest.jpg" width="49%"> <img src="docs/readme/home_sakura.jpg" width="49%"><br><img src="docs/readme/home_twilight.jpg" width="49%"> <img src="docs/readme/home_sunset.jpg" width="49%"></td>
+<td width="50%"><img src="docs/readme/themes.gif" alt="The same page of notes shown in every theme, from Ocean and Forest to Desert and Berry"></td>
 <td width="50%" valign="top">
 
 ### 🌲 Themes with scenery
@@ -44,10 +44,10 @@ Fourteen themes, each with its own landscape behind your pages and along your no
 Open notebooks sit as tabs, like dividers in a ring binder; drag one aside to work in two side by side, and drag questions from one into the other. Folders go 15 deep, and notebooks and folders can be shown as pictures or as a list with their full names. A page manager lets you reorder, rotate and lock pages.
 
 </td>
-<td width="50%"><img src="docs/readme/split.jpg" alt="Two notebooks side by side"><img src="docs/readme/list.jpg" alt="Folders and notebooks as a list"></td>
+<td width="50%"><img src="docs/readme/tabs.gif" alt="Folders in list view, a past paper and an attempt opened as tabs, the paper dragged into split view, and the question lassoed across into the notes"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/readme/palettes.jpg" alt="Colour palettes"></td>
+<td width="50%"><img src="docs/readme/palettes.gif" alt="Writing notes, then switching palettes from the toolbar and writing in the new colours"></td>
 <td width="50%" valign="top">
 
 ### 🎨 Five colours, seventeen palettes
@@ -62,7 +62,7 @@ Five colours beside the pen, five beside the highlighter. Tap the one in use to 
 37 parts drawn to one scale: resistors, capacitors, inductors, sources, meters, diodes, transistors, an op-amp, a transformer and all seven logic gates. Tap a part's free end to add the next one, pull the pen to turn a corner, and a wire closes the loop. The ends click together, parts stay one piece when you move, turn or erase them, and anything you draw can be saved as a sticker of your own.
 
 </td>
-<td width="50%"><img src="docs/readme/hero.jpg" alt="A circuit built with stickers, in the Forest theme"><img src="docs/readme/parts.jpg" alt="All circuit stickers"></td>
+<td width="50%"><img src="docs/readme/stickers.gif" alt="An RLC circuit built from stickers: each part picked and placed, snapping onto the last, and a wire closing the loop"></td>
 </tr>
 </table>
 
