@@ -200,9 +200,9 @@ fun LibraryScreen(
 
     val cs = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize().background(cs.surfaceContainer).windowInsetsPadding(WindowInsets.systemBars)) {
-        val wide = maxWidth >= 600.dp
+        val wide = maxWidth >= 600.dp; val side = if (maxWidth >= 1000.dp) 236.dp else 200.dp
         Row(Modifier.fillMaxSize()) {
-            if (wide) Column(Modifier.width(if (maxWidth >= 1000.dp) 236.dp else 200.dp).fillMaxHeight()) {
+            if (wide) Column(Modifier.width(side).fillMaxHeight()) {
                 Text("Adv Notes", Modifier.padding(start = 20.dp, top = 18.dp, bottom = 14.dp), style = MaterialTheme.typography.titleLarge)
                 SideItem(L.Search, tr("Search"), searching) { searching = true; flat = false; picked = null }
                 SideItem(L.Folder, tr("Folders"), !searching && !flat, count = folders.size) { go(null) }
