@@ -406,13 +406,6 @@ fun EditorScreen(
             // only used when wide (>= 720dp), but keep the range valid on any width
             val panelW = (outerW * panelFraction).coerceIn(minOf(300.dp, outerW * 0.5f), maxOf(outerW - 240.dp, minOf(300.dp, outerW * 0.5f)))
             Row(Modifier.fillMaxSize()) {
-            if (showPages && nb != null) {
-                PagesSidebar(
-                    nb = nb, pageIndex = ui.pageIndex, pressureCurve = settings.pressureCurve,
-                    onGo = vm::goTo, onClose = { showPages = false }, vm = vm,
-                    modifier = Modifier.width(if (wide) 168.dp else 140.dp).fillMaxHeight(),
-                )
-            }
             if (panel.visible && wide && panelLeft) {
                 ToolPanel(panel, tools, hostFor, vm::openTool, vm::closeTool, vm::showPicker, vm::closePanel,
                     Modifier.width(panelW).fillMaxHeight(), grip = panelGrip)
@@ -525,6 +518,7 @@ fun EditorScreen(
                             }
                             v.swipeAxis = when (nav) { "HORIZONTAL", "TWO_PAGE" -> 1; "VERTICAL" -> 2; else -> 0 }
                             v.tool = tool
+                            v.resizing = ws.resizing
                             v.prefs = InputPrefs(settings.fingerMode, settings.penButton, settings.pressureCurve, settings.holdToShape)
                         },
                     )
@@ -619,6 +613,7 @@ fun EditorScreen(
                                 val one = v.selectedImages().singleOrNull()
                                 if (one != null && v.selectedStrokes().isEmpty() && v.selectedTexts().isEmpty()) ({ cropping = activeSlot to one }) else null
                             },
+                            onLock = { canvas?.lockSelection() },
                             onDuplicate = { canvas?.duplicateSelection() },
                             onColor = { canvas?.recolorSelection(it) },
                             onDelete = { canvas?.deleteSelection() },
@@ -627,6 +622,13 @@ fun EditorScreen(
                     }
                 }
                 }
+            }
+            if (showPages && nb != null) {
+                PagesSidebar(
+                    nb = nb, pageIndex = ui.pageIndex, pressureCurve = settings.pressureCurve,
+                    onGo = vm::goTo, onClose = { showPages = false }, vm = vm,
+                    modifier = Modifier.width(if (outerW >= 900.dp) 300.dp else if (outerW >= 600.dp) 250.dp else 156.dp).fillMaxHeight(),
+                )
             }
             if (panel.visible && wide && !panelLeft) {
                 ResizeHandle(outerW, panelLeft) { panelFraction = it(panelFraction) }
@@ -1047,6 +1049,7 @@ private fun SelectionBar(
     onMove: () -> Unit,
     /** Shown when exactly one picture is selected. */
     onCrop: (() -> Unit)?,
+    onLock: () -> Unit,
     onDuplicate: () -> Unit,
     onColor: (Int) -> Unit,
     onDelete: () -> Unit,
@@ -1064,11 +1067,12 @@ private fun SelectionBar(
                 com.advnotes.app.ui.CustomColorDots(null) { c -> onColor(c); close() }
             }
         }) else null,
-        if (hasItems) BarAction(tr("Duplicate"), onClick = onDuplicate) else null,
+        if (hasItems) BarAction(tr("Lock"), onClick = onLock) else null,
         BarAction(tr("To text"), onClick = onToText),
         if (hasItems) BarAction(tr("Delete"), danger = true, onClick = onDelete) else null,
     ),
     more = listOfNotNull(
+        if (hasItems) BarAction(tr("Duplicate"), onClick = onDuplicate) else null,
         if (hasItems) BarAction(tr("Move to page…"), onClick = onMove) else null,
         if (hasItems) onPicture?.let { BarAction(tr("Copy the area as a picture"), onClick = it) } else null,
         BarAction(tr("Link to page…"), onClick = onLink),

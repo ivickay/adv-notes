@@ -244,6 +244,151 @@ class UiSnapshots {
         rule.onNodeWithText("Statics").assertIsDisplayed()
     }
 
+    private fun savePicture(nbId: String, name: String, w: Int = 600, h: Int = 400) {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); c.drawColor(-1)
+        c.drawBitmap(sampleImage(), null, android.graphics.RectF(0f, 0f, w.toFloat(), w * 2f / 3), null)
+        AdvNotesApp.instance.repo.assetFile(nbId, name).apply { parentFile?.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Zoomed out over many imported pages, each is rendered a couple of times and that is it. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun manyPagesSettle() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", fingerMode = com.advnotes.app.data.FingerMode.NAVIGATE) }
+        val id = com.advnotes.app.model.newId()
+        for (i in 0 until 10) savePicture(id, "p$i.png", 1700, 2400)
+        runBlocking { app.repo.save(Notebook(id = id, title = "Exam", paper = PaperStyle.GRID, pages = List(10) { com.advnotes.app.model.Page(background = com.advnotes.app.model.PageBackground("p$it.png")) })) }
+        rule.waitForIdle(); rule.onNodeWithText("Exam").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        // Pinch all the way out.
+        rule.runOnUiThread {
+            val t = SystemClock.uptimeMillis()
+            fun e(a: Int, n: Int, gap: Float) = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, n, Array(n) { k -> MotionEvent.PointerProperties().apply { this.id = k; toolType = MotionEvent.TOOL_TYPE_FINGER } },
+                Array(n) { k -> MotionEvent.PointerCoords().apply { x = 1200f + if (k == 0) -gap else gap; y = 500f; pressure = 1f } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            v.dispatchTouchEvent(e(MotionEvent.ACTION_DOWN, 1, 600f)); v.dispatchTouchEvent(e(MotionEvent.ACTION_POINTER_DOWN or (1 shl 8), 2, 600f))
+            for (g in 590 downTo 60 step 10) { ShadowLooper.idleMainLooper(8, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(e(MotionEvent.ACTION_MOVE, 2, g.toFloat())) }
+            v.dispatchTouchEvent(e(MotionEvent.ACTION_POINTER_UP or (1 shl 8), 2, 60f)); v.dispatchTouchEvent(e(MotionEvent.ACTION_UP, 1, 60f))
+        }
+        repeat(6) { snap("140_zoomed_out"); waitForPictures() }
+        val n = com.advnotes.app.ink.Backgrounds.renders
+        Thread.sleep(1700)
+        repeat(6) { rule.runOnUiThread { v.themeDeskColor = v.themeDeskColor!! xor 1 }; snap("140_zoomed_out"); waitForPictures() }
+        assertEquals("nothing is rendered again", n, com.advnotes.app.ink.Backgrounds.renders)
+    }
+
+    /** The padlock on a selection locks it: no lasso, finger or eraser touches it until the padlock is tapped again. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun lockInPlace() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", fingerMode = com.advnotes.app.data.FingerMode.NAVIGATE) }
+        val id = com.advnotes.app.model.newId(); savePicture(id, "q.png")
+        runBlocking { app.repo.save(Notebook(id = id, title = "Locks", paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(images = listOf(com.advnotes.app.model.ImageBox(id = "q", asset = "q.png", x = 150f, y = 150f, w = 600f, h = 300f)))))) }
+        rule.waitForIdle(); rule.onNodeWithText("Locks").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        rule.onNodeWithContentDescriptionCompat("Lasso")
+        val cx = v.pageToViewX(450f); val cy = v.pageToViewY(300f)
+        fun tapPen(x: Float, y: Float) { pen(v, listOf(x to y, x + 1f to y), { 0.5f }); settle() }
+        tapPen(cx, cy); assertTrue(v.hasSelection()); waitForPictures(); snap("141_unlocked")
+        v.padlock!!.let { tapPen(it.x, it.y) }
+        assertEquals(listOf("q"), v.page.locked.single().items); assertTrue(!v.hasSelection())
+        snap("142_locked")
+        tapPen(cx, cy); assertTrue("a tap no longer selects it", !v.hasSelection())
+        pen(v, box(cx, cy, 700f, 320f), { 0.5f }); settle(); assertTrue("nor does a loop", !v.hasSelection())
+        v.padlock!!.let { tapPen(it.x, it.y) }
+        assertTrue(v.page.locked.isEmpty()); assertEquals("unlocked and in hand", listOf("q"), v.selectedImages().map { it.id })
+        click("Lock"); settle()
+        assertEquals(1, v.page.locked.size)
+        assertEquals(1, runBlocking { app.repo.load(id) }!!.pages[0].locked.size)
+    }
+
+    /** Tabs share the bar equally and change places; the divider carries both halves along and opens up. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tabsAndDivider() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL") }
+        val ids = runBlocking { listOf("One", "Two", "Three").map { t -> app.repo.save(Notebook(title = t, paper = PaperStyle.GRID)).id } }
+        rule.waitForIdle(); rule.onNodeWithText("One").performClick(); settle()
+        rule.runOnUiThread { app.workspace.open(ids[1]); app.workspace.open(ids[2]) }; settle()
+        fun tab(t: String) = rule.onNode(androidx.compose.ui.test.hasContentDescription("Tab: $t")).fetchSemanticsNode().boundsInRoot
+        assertEquals(tab("One").width, tab("Three").width, 2f); assertTrue("wide: ${tab("One")}", tab("One").width * 3 > 1600f)
+        snap("143_tabs")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Tab: One")).performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(100f, 0f)) }; up() }
+        settle()
+        assertEquals(listOf(ids[1], ids[2], ids[0]), app.workspace.tabs.toList())
+        rule.runOnUiThread { app.workspace.split(ids[0], com.advnotes.app.editor.Dock.RIGHT) }; settle()
+        val left = rule.runOnUiThread { app.workspace.panes[app.workspace.first]!!.canvases[0]!! }
+        val was = left.width; val scale = left.viewScale
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Split view options")).performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(-40f, 0f)) } }
+        rule.waitForIdle()
+        assertTrue("follows before letting go: $was -> ${left.width}", left.width < was - 200)
+        assertEquals("the page shrinks with it", left.width / was.toFloat(), left.viewScale / scale, 0.06f)
+        snap("144_resizing")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Split view options")).performTouchInput { up() }; settle()
+        rule.onNodeWithContentDescriptionCompat("Split view options"); settle()
+        snap("145_knob")
+        fun at(d: String) = rule.onNode(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNode().boundsInRoot
+        assertTrue(at("End split view").center.y < at("Split view options").center.y && at("Swap the two notebooks").center.y > at("Split view options").center.y)
+        assertEquals(at("End split view").center.x, at("Swap the two notebooks").center.x, 1f)
+        rule.onNodeWithContentDescriptionCompat("Put them one above the other"); settle()
+        rule.onNodeWithContentDescriptionCompat("Split view options"); settle()
+        snap("146_knob_stacked")
+        rule.onNodeWithContentDescriptionCompat("End split view"); settle()
+        assertEquals(null, app.workspace.second)
+    }
+
+    /** The page count opens the pages on the right: turn, copy, move, delete, and undo all of it. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun pageManager() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL") }
+        val id = com.advnotes.app.model.newId(); savePicture(id, "p.png", 700, 990)
+        runBlocking { app.repo.save(Notebook(id = id, title = "Manage", paper = PaperStyle.GRID, pages = listOf(
+            com.advnotes.app.model.Page(id = "a", background = com.advnotes.app.model.PageBackground("p.png")), com.advnotes.app.model.Page(id = "b"), com.advnotes.app.model.Page(id = "c")))) }
+        rule.waitForIdle(); rule.onNodeWithText("Manage").performClick(); settle()
+        val vm = rule.runOnUiThread { app.workspace.panes[id]!!.vm }
+        fun pages() = vm.ui.value.notebook!!.pages
+        rule.onNodeWithContentDescriptionCompat("Page list"); settle(); waitForPictures()
+        snap("147_pages")
+        rule.onNodeWithContentDescriptionCompat("Options for page 1"); snap("148_page_menu"); click("Rotate"); settle()
+        assertEquals(707f, pages()[0].height, 1f); assertEquals(90, pages()[0].background!!.rotation)
+        waitForPictures(); snap("149_rotated")
+        rule.onNodeWithContentDescriptionCompat("Options for page 2"); click("Duplicate"); settle()
+        assertEquals(4, pages().size)
+        rule.runOnUiThread { vm.undo() }; settle()
+        assertEquals(listOf("a", "b", "c"), pages().map { it.id })
+        // Hold page 1 and carry it to page 2.
+        val one = rule.onNode(androidx.compose.ui.test.hasContentDescription("Page 1")).fetchSemanticsNode().boundsInRoot; val two = rule.onNode(androidx.compose.ui.test.hasContentDescription("Page 2")).fetchSemanticsNode().boundsInRoot
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Page 1")).performTouchInput { down(center); advanceEventTime(700); repeat(10) { moveBy((two.center - one.center) / 9f) } }
+        rule.waitForIdle(); snap("150_moving_page")
+        rule.onRoot().performTouchInput { up() }; settle()
+        assertEquals(listOf("b", "a", "c"), pages().map { it.id })
+        rule.runOnUiThread { vm.deletePages(setOf("a", "b")) }; settle(); assertEquals(1, pages().size)
+        rule.runOnUiThread { vm.undo(); vm.undo(); vm.undo() }; settle()
+        assertEquals(listOf("a", "b", "c"), pages().map { it.id }); assertEquals(0, pages()[0].background!!.rotation)
+        rule.runOnUiThread { vm.redo(); vm.redo(); vm.redo() }; settle()
+        assertEquals(listOf("c"), pages().map { it.id })
+    }
+
+    /** Hold a notebook and drop it on a folder. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun dragIntoFolder() {
+        val app = AdvNotesApp.instance
+        val f = com.advnotes.app.model.Folder(name = "Year 2"); val g = com.advnotes.app.model.Folder(name = "Archive", color = 0xFF3FA66B.toInt())
+        val id = runBlocking { app.repo.updateFolders { listOf(f, g) }; app.repo.save(Notebook(title = "Circuits")).id }
+        settle()
+        fun drag(what: String, to: String, name: String) {
+            val a = rule.onNodeWithText(what).fetchSemanticsNode().boundsInRoot; val b = rule.onNodeWithText(to).fetchSemanticsNode().boundsInRoot
+            rule.onNodeWithText(what).performTouchInput { down(center); advanceEventTime(700); repeat(10) { moveBy((b.center - a.center + androidx.compose.ui.geometry.Offset(0f, -60f)) / 10f) } }
+            rule.waitForIdle(); snap(name)
+            rule.onRoot().performTouchInput { up() }; settle()
+        }
+        drag("Circuits", "Year 2", "151_drag_to_folder")
+        assertEquals(f.id, runBlocking { app.repo.load(id) }!!.folder)
+        drag("Year 2", "Archive", "152_drag_folder")
+        assertEquals(g.id, app.repo.folders.value.first { it.id == f.id }.parent)
+        runBlocking { app.repo.updateFolders { emptyList() } }
+    }
+
     /** A back gesture right after the pen touched the screen is a stroke from the edge; a finger's goes back. */
     @Test fun penNeverGoesBack() {
         runBlocking { AdvNotesApp.instance.repo.save(Notebook(title = "Edge")) }

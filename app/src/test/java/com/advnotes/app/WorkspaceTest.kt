@@ -12,6 +12,7 @@ import com.advnotes.app.editor.dropSide
 import com.advnotes.app.ink.PageStrip
 import com.advnotes.app.ink.Tool
 import com.advnotes.app.ink.ToolState
+import com.advnotes.app.model.rotated
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,6 +26,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WorkspaceTest {
+    /** Four quarter turns bring a page back to where it was, pictures and crops included. */
+    @Test fun turningPages() {
+        val st = com.advnotes.app.model.Stroke(color = 1, width = 4f, pts = floatArrayOf(100f, 200f, 1f, 300f, 900f, 0.5f))
+        val im = com.advnotes.app.model.ImageBox(asset = "a", x = 100f, y = 50f, w = 400f, h = 200f, crop = listOf(0.1f, 0.2f, 0.7f, 0.9f))
+        val p = com.advnotes.app.model.Page(strokes = listOf(st), images = listOf(im), background = com.advnotes.app.model.PageBackground("b"))
+        fun com.advnotes.app.model.Page.turn() = rotated { 20f }
+        val one = p.turn()
+        assertEquals(707.2f, one.height, 0.1f)
+        // What was at the bottom left is at the top left.
+        assertEquals((1414f - 200f) * 1000f / 1414f, one.strokes[0].x(0), 0.1f); assertEquals(100f * 1000f / 1414f, one.strokes[0].y(0), 0.1f)
+        val r = one.images[0]; assertEquals(90, r.rot); assertEquals(0.1f, r.crop!![0], 1e-4f); assertEquals(0.1f, r.crop!![1], 1e-4f)
+        val four = one.turn().turn().turn()
+        assertEquals(1414f, four.height, 0.5f); assertEquals(0, four.images[0].rot); assertEquals(0, four.background!!.rotation)
+        for (i in st.pts.indices) assertEquals(st.pts[i], four.strokes[0].pts[i], 0.2f)
+        for (i in 0..3) assertEquals(im.crop!![i], four.images[0].crop!![i], 1e-4f)
+        assertEquals(im.x, four.images[0].x, 0.2f); assertEquals(im.w, four.images[0].w, 0.2f)
+    }
+
     /** 15 levels and no more, also when a folder is moved with others inside it; never into itself. */
     @Test fun folderDepth() {
         fun f(id: String, parent: String?) = com.advnotes.app.model.Folder(id, id, parent)

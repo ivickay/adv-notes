@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.model.source
 import android.graphics.Bitmap
 import android.graphics.RectF
 import androidx.compose.foundation.Canvas
@@ -40,7 +41,6 @@ import com.advnotes.app.i18n.tr
 import com.advnotes.app.ink.Backgrounds
 import com.advnotes.app.ink.InkCanvasView
 import com.advnotes.app.model.ImageBox
-import com.advnotes.app.model.PageBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -54,7 +54,7 @@ fun CropOverlay(im: ImageBox, notebookId: String, v: InkCanvasView, onDone: (Ima
     val full = remember(im.id) { im.fullRect() }
     var crop by remember(im.id) { mutableStateOf(RectF(im.x, im.y, im.x + im.w, im.y + im.h)) }
     var bmp by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(im.asset) { bmp = withContext(Dispatchers.IO) { Backgrounds.renderNow(notebookId, PageBackground(im.asset)) } }
+    LaunchedEffect(im.asset) { bmp = withContext(Dispatchers.IO) { Backgrounds.renderNow(notebookId, im.source) } }
     val d = LocalDensity.current
     val grab = with(d) { 28.dp.toPx() }
     val s = v.viewScale

@@ -1,5 +1,6 @@
 package com.advnotes.app.export
 
+import com.advnotes.app.model.source
 import android.content.Context
 import android.content.Intent
 import android.graphics.pdf.PdfDocument
@@ -26,7 +27,7 @@ object PdfExporter {
             c.scale(PT_W / PAGE_WIDTH, PT_W / PAGE_WIDTH)
             val bg = page.background?.let { Backgrounds.renderNow(nb.id, it, 1600) }
             renderer.drawPage(c, page, nb.paper, nb.paperColor, background = bg,
-                images = { Backgrounds.renderNow(nb.id, com.advnotes.app.model.PageBackground(it.asset), 1600) })
+                images = { Backgrounds.renderNow(nb.id, it.source, 1600) })
             doc.finishPage(p)
         }
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }

@@ -102,7 +102,8 @@ class StrokeRenderer(var pressureCurve: Float = 1f) {
         images: (com.advnotes.app.model.ImageBox) -> Bitmap? = { null },
         audioCards: Boolean = true,
     ) {
-        if (drawPaper) PaperRenderer.draw(canvas, page.paper ?: paper, color, page.height)
+        // An imported page brings its own paper: while its picture loads it is simply white.
+        if (drawPaper) { if (page.background != null) PaperRenderer.draw(canvas, PaperStyle.PLAIN, PaperColor.WHITE, page.height) else PaperRenderer.draw(canvas, page.paper ?: paper, color, page.height) }
         if (background != null) {
             canvas.drawBitmap(
                 background, null,

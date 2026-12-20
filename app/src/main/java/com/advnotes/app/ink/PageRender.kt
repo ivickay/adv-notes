@@ -1,12 +1,12 @@
 package com.advnotes.app.ink
 
+import com.advnotes.app.model.source
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import com.advnotes.app.model.Notebook
 import com.advnotes.app.model.PAGE_WIDTH
 import com.advnotes.app.model.Page
-import com.advnotes.app.model.PageBackground
 import com.advnotes.app.model.PaperColor
 import com.advnotes.app.model.PaperStyle
 import java.io.ByteArrayOutputStream
@@ -20,7 +20,7 @@ object PageRender {
         c.scale(scale, scale)
         val bg = p.background?.let { Backgrounds.renderNow(nb.id, it, 1400) }
         StrokeRenderer(1f).drawPage(c, p, PaperStyle.PLAIN, PaperColor.WHITE, background = bg,
-            images = { Backgrounds.renderNow(nb.id, PageBackground(it.asset), 800) })
+            images = { Backgrounds.renderNow(nb.id, it.source, 800) })
         return bmp
     }
 

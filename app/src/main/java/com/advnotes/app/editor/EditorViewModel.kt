@@ -1,5 +1,7 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.model.rotated
+import com.advnotes.app.model.duplicated
 import com.advnotes.app.ui.apply
 import android.app.Application
 import android.graphics.Bitmap
@@ -67,7 +69,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var aiJob: Job? = null
 
     /** How the pages touched by one action looked before it (moving something between pages touches two). */
-    private class Step(val pages: List<Page>)
+    private class Step(
+        val pages: List<Page> = emptyList(),
+        /** For a change to the list of pages itself (moved, copied, deleted): all of them as they were… */
+        val all: List<Page>? = null,
+        /** …and those to take out again. Pages in neither list were added since and stay. */
+        val drop: Set<String> = emptySet(),
+        val marks: List<com.advnotes.app.model.PageBookmark> = emptyList(),
+    )
     /** One history for the whole notebook, so undo always takes back the last thing done, wherever it was. */
     private val undo = ArrayDeque<Step>()
     private val redo = ArrayDeque<Step>()
@@ -185,6 +194,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             val st = from.removeLastOrNull() ?: break
             val now = _ui.value.notebook?.pages ?: break
+            if (st.all != null) {
+                val back = st.all.map { it.id }.toSet()
+                to.addLast(Step(all = now, drop = back - now.map { it.id }.toSet(), marks = _ui.value.notebook!!.bookmarks))
+                arrange(st.all + now.filter { it.id !in back && it.id !in st.drop }, st.marks)
+                break
+            }
             val cur = st.pages.mapNotNull { p -> now.firstOrNull { it.id == p.id } }
             if (cur.isEmpty()) continue   // its pages were deleted since
             to.addLast(Step(cur))
@@ -322,35 +337,50 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePage() {
+    fun deletePage() { currentPage?.let { deletePages(setOf(it.id)) } }
+
+    /** Puts [pages] in the notebook, keeping the view on the page it shows (or the nearest one left). */
+    private fun arrange(pages: List<Page>, marks: List<com.advnotes.app.model.PageBookmark> = emptyList()) {
+        val list = pages.ifEmpty { listOf(Page()) }
         _ui.update { s ->
             val nb = s.notebook ?: return@update s
-            val gone = nb.pages.getOrNull(s.pageIndex)?.id
-            val pages = nb.pages.toMutableList().apply { removeAt(s.pageIndex) }.ifEmpty { listOf(Page()) }
-            s.copy(
-                notebook = nb.copy(pages = pages, bookmarks = nb.bookmarks.filter { it.pageId != gone }),
-                pageIndex = s.pageIndex.coerceAtMost(pages.size - 1),
-            )
+            val cur = nb.pages.getOrNull(s.pageIndex)?.id
+            val left = list.map { it.id }.toSet()
+            val i = list.indexOfFirst { it.id == cur }.takeIf { it >= 0 } ?: nb.pages.take(s.pageIndex).count { it.id in left }
+            s.copy(notebook = nb.copy(pages = list, bookmarks = (nb.bookmarks + marks).distinct().filter { it.pageId in left }), pageIndex = i.coerceIn(0, list.size - 1), nav = s.nav + 1, softNav = s.nav + 1)
         }
-        scheduleSave(); refreshUndoFlags()
+        scheduleSave()
     }
 
-    /** Deletes the pages with these ids, keeping the view on the nearest remaining page. */
-    fun deletePages(ids: Set<String>) {
-        if (ids.isEmpty()) return
-        _ui.update { s ->
-            val nb = s.notebook ?: return@update s
-            val curId = nb.pages.getOrNull(s.pageIndex)?.id
-            val before = nb.pages.take(s.pageIndex).count { it.id in ids }
-            val pages = nb.pages.filter { it.id !in ids }.ifEmpty { listOf(Page()) }
-            val idx = pages.indexOfFirst { it.id == curId }.takeIf { it >= 0 } ?: (s.pageIndex - before)
-            s.copy(
-                notebook = nb.copy(pages = pages, bookmarks = nb.bookmarks.filter { it.pageId !in ids }),
-                pageIndex = idx.coerceIn(0, pages.size - 1),
-            )
-        }
-        scheduleSave(); refreshUndoFlags()
+    /** Changes the list of pages as one step that undo takes back. */
+    private fun changePages(block: (List<Page>) -> List<Page>) {
+        val now = _ui.value.notebook?.pages ?: return
+        val next = block(now)
+        if (next.map { it.id } == now.map { it.id }) return
+        undo.addLast(Step(all = now, drop = next.map { it.id }.toSet() - now.map { it.id }.toSet(), marks = _ui.value.notebook!!.bookmarks)); if (undo.size > 300) undo.removeFirst()
+        redo.clear()
+        arrange(next); refreshUndoFlags()
     }
+
+    /** The pages in a new order, given by their ids. */
+    fun orderPages(ids: List<String>) = changePages { l -> l.sortedBy { p -> ids.indexOf(p.id).let { if (it < 0) Int.MAX_VALUE else it } } }
+
+    /** A copy of each page right after it. */
+    fun duplicatePages(ids: Set<String>) = changePages { l -> l.flatMap { p -> if (p.id in ids) listOf(p, p.duplicated()) else listOf(p) } }
+
+    fun addPageAfter(id: String) = changePages { l -> l.flatMap { p -> if (p.id == id) listOf(p, blankLike(p)) else listOf(p) } }
+
+    /** A quarter turn clockwise. */
+    fun rotatePages(ids: Set<String>) {
+        val measure = com.advnotes.app.ink.StrokeRenderer(1f)
+        commitAll(_ui.value.notebook?.pages.orEmpty().filter { it.id in ids }.map { it.rotated(measure::textHeight) })
+    }
+
+    /** The paper of just these pages. */
+    fun setPaper(style: PaperStyle, ids: Set<String>) = commitAll(_ui.value.notebook?.pages.orEmpty().filter { it.id in ids && it.paper != style }.map { it.copy(paper = style) })
+
+    /** Deletes the pages with these ids, keeping the view on the nearest remaining page. */
+    fun deletePages(ids: Set<String>) = changePages { l -> l.filter { it.id !in ids } }
 
     /**
      * Places a picture on the current page, centred in [view] (the visible part of the page, in page

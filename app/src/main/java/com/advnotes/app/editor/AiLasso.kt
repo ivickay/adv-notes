@@ -1,5 +1,6 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.model.source
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -17,7 +18,6 @@ import com.advnotes.app.model.MM
 import com.advnotes.app.model.Notebook
 import com.advnotes.app.model.PAGE_WIDTH
 import com.advnotes.app.model.Page
-import com.advnotes.app.model.PageBackground
 import com.advnotes.app.model.PaperColor
 import com.advnotes.app.model.PaperStyle
 import com.advnotes.app.model.Stroke
@@ -134,7 +134,7 @@ object AiLasso {
         })
         r.drawPage(cv, Page(height = page.height, images = page.images.filter { !it.id.startsWith(SOLUTION_PREFIX) }), PaperStyle.PLAIN, paper, drawPaper = false,
             background = page.background?.let { Backgrounds.renderNow(nb.id, it) },
-            images = { Backgrounds.renderNow(nb.id, PageBackground(it.asset)) })
+            images = { Backgrounds.renderNow(nb.id, it.source) })
         cv.restore()
         r.drawPage(cv, Page(height = page.height, strokes = c.strokes, texts = c.texts), PaperStyle.PLAIN, paper, drawPaper = false)
         cv.restore()

@@ -1,11 +1,17 @@
 package com.advnotes.app.ui
 
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,17 +71,62 @@ val FOLDER_COLORS = listOf(0xFF3F7BE0, 0xFFE4574F, 0xFFF29F3D, 0xFFF2C744, 0xFF3
 
 private fun shade(c: Int, with: Long, by: Float) = Color(androidx.core.graphics.ColorUtils.blendARGB(c, with.toInt(), by))
 
-/** A folder or notebook in the grid: its picture, its name with a menu, and a line about it. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Carrying folders and notebooks over the library, and the places they can be let go on. */
+internal class LibraryDrag {
+    /** "f:" folder and "n:" notebook keys on the move; empty when nothing is. */
+    var keys by mutableStateOf<Set<String>>(emptySet())
+    var label by mutableStateOf("")
+    /** Where the pen or finger is, in window px. */
+    var at by mutableStateOf(Offset.Zero)
+    /** Places by folder id ("" is the top level). */
+    val places = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+    var allowed: (String) -> Boolean = { false }
+    val over: String? get() = if (keys.isEmpty()) null else places.entries.firstOrNull { it.value.contains(at) && allowed(it.key) }?.key
+
+    /** Makes this a place to let go on; [id] is null for the top level. */
+    @Composable fun place(id: String?): Modifier {
+        val k = id.orEmpty()
+        androidx.compose.runtime.DisposableEffect(k) { onDispose { places.remove(k) } }
+        return Modifier.onGloballyPositioned { places[k] = it.boundsInWindow() }
+    }
+}
+
+/** A folder or notebook in the grid: its picture, its name with a menu, and a line about it. Hold and drag to carry it. */
 @Composable
 internal fun LibraryTile(
-    title: String, info: String, /** null: not choosing */ ticked: Boolean?, onClick: () -> Unit, onLong: () -> Unit,
+    id: String, title: String, info: String, modifier: Modifier, /** something is held over it */ target: Boolean, drag: LibraryDrag, /** what a drag carries */ carries: () -> Set<String>, onDrop: (String?) -> Unit, /** null: not choosing */ ticked: Boolean?, onClick: () -> Unit, onLong: () -> Unit,
     menu: @Composable (close: () -> Unit) -> Unit, picture: @Composable () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
+    var spot by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val longNow by rememberUpdatedState(onLong); val dropNow by rememberUpdatedState(onDrop)
+    val carriesNow by rememberUpdatedState(carries); val titleNow by rememberUpdatedState(title)
+    val grow by androidx.compose.animation.core.animateFloatAsState(if (target) 1.06f else 1f, label = "target")
     Column(
-        Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClickLabel = tr("Open"), role = Role.Button, onLongClickLabel = tr("Select"), onClick = onClick, onLongClick = onLong).padding(4.dp),
+        modifier.graphicsLayer { scaleX = grow; scaleY = grow }.clip(RoundedCornerShape(14.dp)).background(if (target) cs.primary.copy(alpha = 0.25f) else Color.Transparent)
+            .clickable(onClickLabel = tr("Open"), role = Role.Button, onClick = onClick)
+            .semantics { onLongClick(tr("Select")) { onLong(); true } }
+            .onGloballyPositioned { spot = it }
+            .pointerInput(Unit) {
+                var moved = 0f; var hand = Offset.Zero
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { o -> moved = 0f; hand = spot?.localToWindow(o) ?: o; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    onDragCancel = { drag.keys = emptySet() },
+                    onDragEnd = {
+                        val to = drag.over; val carried = drag.keys.isNotEmpty()
+                        // Held without going anywhere: pick it, as before.
+                        if (!carried) longNow() else if (to != null) dropNow(to.ifEmpty { null })
+                        drag.keys = emptySet()
+                    },
+                ) { change, d ->
+                    change.consume(); hand += d; moved += d.getDistance()
+                    if (moved > 10.dp.toPx() && drag.keys.isEmpty()) { drag.keys = carriesNow(); drag.label = titleNow }
+                    drag.at = hand
+                }
+            }
+            .alpha(if (drag.keys.isNotEmpty() && id in drag.keys) 0.35f else 1f).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.8f)) {
@@ -124,32 +175,33 @@ internal fun CreateTile(canFolder: Boolean, onNotebook: () -> Unit, onFolder: ()
     }
 }
 
-/** A folder with its tab; a sheet looks out when there is something in it. */
+/** A closed folder with its tab. */
 @Composable
-internal fun FolderPicture(color: Int, filled: Boolean, modifier: Modifier = Modifier) = Canvas(modifier) {
+internal fun FolderPicture(color: Int, modifier: Modifier = Modifier) = Canvas(modifier) {
     val w = size.width; val h = size.height; val r = CornerRadius(w * 0.09f)
-    val top = h * 0.16f
-    drawRoundRect(shade(color, 0xFF000000, 0.20f), Offset(0f, top), Size(w * 0.46f, h * 0.3f), r)
-    drawRoundRect(shade(color, 0xFF000000, 0.20f), Offset(0f, top + h * 0.07f), Size(w, h * 0.5f), r)
-    if (filled) {
-        drawRoundRect(Color(0xFFDDE5F2), Offset(w * 0.12f, top + h * 0.02f), Size(w * 0.76f, h * 0.4f), CornerRadius(w * 0.05f))
-        drawRoundRect(Color.White, Offset(w * 0.08f, top + h * 0.055f), Size(w * 0.84f, h * 0.4f), CornerRadius(w * 0.05f))
-    }
-    drawRoundRect(Brush.verticalGradient(listOf(shade(color, 0xFFFFFFFF, 0.16f), Color(color)), top + h * 0.14f, h), Offset(0f, top + h * 0.14f), Size(w, h - top - h * 0.14f), r)
-    drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(w * 0.1f, h * 0.88f), Size(w * 0.26f, h * 0.022f), CornerRadius(h))
+    val top = h * 0.16f; val face = top + h * 0.12f
+    val back = shade(color, 0xFF000000, 0.22f)
+    drawRoundRect(back, Offset(0f, top), Size(w * 0.46f, h * 0.3f), r)
+    drawRoundRect(back, Offset(0f, top + h * 0.06f), Size(w, h * 0.5f), r)
+    drawRoundRect(Brush.verticalGradient(listOf(shade(color, 0xFFFFFFFF, 0.20f), Color(color)), face, h), Offset(0f, face), Size(w, h - face), r)
+    // Light catching the upper edge of the front.
+    drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(w * 0.05f, face + h * 0.018f), Size(w * 0.90f, h * 0.012f), CornerRadius(h))
+    drawRoundRect(Color.White.copy(alpha = 0.30f), Offset(w * 0.1f, h * 0.88f), Size(w * 0.26f, h * 0.022f), CornerRadius(h))
 }
 
-/** A notebook seen from the front: coloured cover, spine, and a window onto its paper. */
+/** A closed notebook: cloth cover with a darker spine, a stitched seam beside it and an elastic band. */
 @Composable
 internal fun NotebookCover(nb: NotebookSummary, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp, topEnd = 13.dp, bottomEnd = 13.dp)
-    Box(modifier.shadow(5.dp, shape).clip(shape).background(Brush.linearGradient(listOf(shade(nb.cover, 0xFFFFFFFF, 0.22f), Color(nb.cover))))) {
-        Box(Modifier.fillMaxHeight().width(9.dp).background(Color(0x26000000)))
-        Surface(
-            Modifier.align(Alignment.Center).padding(start = 9.dp).fillMaxWidth(0.66f).aspectRatio(0.86f),
-            shape = RoundedCornerShape(7.dp), shadowElevation = 2.dp, color = Color(nb.paperColor.argb),
-        ) { PaperPreview(nb.paper, nb.paperColor, Modifier.fillMaxSize(), zoom = 3.4f) }
-        Text("${nb.pageCount}", Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 6.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+    Box(modifier.shadow(5.dp, shape).clip(shape).background(Brush.linearGradient(listOf(shade(nb.cover, 0xFFFFFFFF, 0.24f), Color(nb.cover), shade(nb.cover, 0xFF000000, 0.10f))))) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width; val h = size.height
+            drawRect(Color.Black.copy(alpha = 0.20f), size = Size(w * 0.11f, h))
+            drawRect(Color.White.copy(alpha = 0.14f), Offset(w * 0.11f, 0f), Size(1.dp.toPx(), h))
+            drawLine(Color.White.copy(alpha = 0.30f), Offset(w * 0.16f, h * 0.03f), Offset(w * 0.16f, h * 0.97f), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+            drawRect(Color.Black.copy(alpha = 0.22f), Offset(w * 0.84f, 0f), Size(w * 0.045f, h))
+            drawRect(Color.White.copy(alpha = 0.12f), Offset(w * 0.84f, 0f), Size(w * 0.012f, h))
+        }
     }
 }
 
@@ -163,7 +215,7 @@ internal fun FolderDialog(existing: Folder?, onDismiss: () -> Unit, onDone: (Str
         title = { Text(if (existing == null) tr("New folder") else tr("Folder")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                FolderPicture(color, true, Modifier.size(96.dp, 112.dp))
+                FolderPicture(color, Modifier.size(96.dp, 112.dp))
                 OutlinedTextField(name, { name = it }, label = { Text(tr("Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { FOLDER_COLORS.forEach { c -> ColorDot(c, c == color, 34.dp) { color = c } } }
             }

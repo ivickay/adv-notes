@@ -120,7 +120,7 @@ data class TextBox(
  * [pdfPage] is the 0-based page index; for an image it is -1.
  */
 @Serializable
-data class PageBackground(val asset: String, val pdfPage: Int = -1)
+data class PageBackground(val asset: String, val pdfPage: Int = -1, /** Quarter turns clockwise, in degrees. */ val rotation: Int = 0)
 
 /** A picture placed on the page; [asset] is a file in the notebook's asset folder. Coordinates in page units. */
 @Serializable
@@ -136,6 +136,8 @@ data class ImageBox(
      * null shows all of it. The file is never changed, so a crop can be undone or widened later.
      */
     val crop: List<Float>? = null,
+    /** Quarter turns clockwise, in degrees; [crop] and the box are those of the turned picture. */
+    val rot: Int = 0,
 ) {
     fun translated(dx: Float, dy: Float) = copy(x = x + dx, y = y + dy)
 
@@ -186,7 +188,13 @@ data class Page(
     val audios: List<AudioBox> = emptyList(),
     /** Links to other pages, shown as small 🔗 chips; tapping one opens the page. */
     val links: List<PageLink> = emptyList(),
+    /** Things locked in place: they can't be selected, moved or erased until their padlock is tapped. */
+    val locked: List<Lock> = emptyList(),
 )
+
+/** Items locked together; they share one padlock. */
+@Serializable
+data class Lock(val id: String = newId(), val items: List<String>)
 
 /** A link from a spot on a page (chip at x, y in page units) to [pageId] in [notebookId]. */
 @Serializable

@@ -1,5 +1,7 @@
 package com.advnotes.app.editor
 
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.zIndex
 import com.advnotes.app.ui.L
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -13,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,6 +118,10 @@ class Workspace(context: android.content.Context) {
     /** True when the two halves are one above the other. */
     var stacked by mutableStateOf(false); private set
     var fraction by mutableFloatStateOf(0.5f)
+    /** The divider is being dragged: both halves follow it. */
+    var resizing by mutableStateOf(false)
+    /** The divider's knob is opened up to its buttons. */
+    var knobOpen by mutableStateOf(false)
     /** Which half the toolbar works on: 0 or 1. */
     var focus by mutableStateOf(0); private set
     val focused: String? get() = if (focus == 1 && second != null) second else first
@@ -168,10 +173,17 @@ class Workspace(context: android.content.Context) {
     fun turn() { stacked = !stacked; fraction = 0.5f }
 
     /** Back to one notebook, [keep] or the focused one. */
-    fun unsplit(keep: String? = focused) { first = keep ?: first; second = null; focus = 0 }
+    fun unsplit(keep: String? = focused) { knobOpen = false; resizing = false; first = keep ?: first; second = null; focus = 0 }
 
     /** Forgets tabs of notebooks that were deleted meanwhile. */
     fun prune(valid: Set<String>) { if (tabs.any { it !in valid }) tabs.filter { it !in valid }.forEach { close(it) } }
+
+    /** Moves a tab to another place in the bar. */
+    fun moveTab(id: String, to: Int) {
+        val i = tabs.indexOf(id)
+        if (i < 0 || to !in tabs.indices || i == to) return
+        tabs.add(to, tabs.removeAt(i)); keep()
+    }
 
     // ---- dragging a tab ----
     var draggedTab by mutableStateOf<String?>(null)
@@ -288,7 +300,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
             if (dock == Dock.LEFT) rail()
             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().background(MaterialTheme.colorScheme.surface).onGloballyPositioned { area = it.boundsInWindow() }) {
                 val shown = listOfNotNull(first, second)
-                val stacked = ws.stacked; val fraction = ws.fraction
+                val stacked = ws.stacked
                 Layout(content = {
                     shown.forEachIndexed { i, id ->
                         key(id) {
@@ -297,7 +309,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                                 Modifier.layoutId(i).clipToBounds()
                                     .pointerInput(id) {
                                         awaitPointerEventScope {
-                                            while (true) if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.changedToDown() }) ws.focusOn(id)
+                                            while (true) if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.changedToDown() }) { ws.knobOpen = false; ws.focusOn(id) }
                                         }
                                     },
                             ) {
@@ -308,14 +320,13 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                         }
                     }
                     if (split) {
-                        var moved by remember { mutableFloatStateOf(0f) }
-                        SplitHandle(Modifier.layoutId("handle"), stacked, area, moved, { moved = it }, knob = false)
-                        SplitHandle(Modifier.layoutId("knob"), stacked, area, moved, { moved = it }, knob = true)
+                        SplitHandle(Modifier.layoutId("handle"), stacked, area, knob = false)
+                        SplitHandle(Modifier.layoutId("knob"), stacked, area, knob = true)
                     }
                 }) { measurables, c ->
                     val w = c.maxWidth; val h = c.maxHeight
                     val gap = if (split) 8.dp.roundToPx() else 0
-                    val a = if (!split) (if (stacked) h else w) else (((if (stacked) h else w) - gap) * fraction).roundToInt()
+                    val a = if (!split) (if (stacked) h else w) else (((if (stacked) h else w) - gap) * ws.fraction).roundToInt()
                     val b = (if (stacked) h else w) - gap - a
                     fun size(len: Int) = if (!split) Constraints.fixed(w, h) else if (stacked) Constraints.fixed(w, len) else Constraints.fixed(len, h)
                     val p0 = measurables.first { it.layoutId == 0 }.measure(size(a))
@@ -400,11 +411,13 @@ private fun EditorTopBar(
     val arrows = settings.pageNav == "ARROWS"
     Row(Modifier.fillMaxWidth().height(46.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         BarButton(L.ArrowBack, tr("Back"), onClick = onBack)
-        if (full) BarButton(L.ViewSidebar, tr("Page list"), selected = h.showPages) { h.showPages = !h.showPages }
         content()
         if (full) {
             if (arrows) BarButton(L.KeyboardArrowLeft, tr("Previous page"), enabled = ui.pageIndex > 0) { vm.goTo(ui.pageIndex - 1) }
-            Text("${ui.pageIndex + 1}/${nb?.pages?.size ?: 1}", Modifier.padding(horizontal = if (arrows) 2.dp else 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+Text("${ui.pageIndex + 1}/${nb?.pages?.size ?: 1}",
+                Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(11.dp)).background(if (h.showPages) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                    .clickable { h.showPages = !h.showPages }.semantics { contentDescription = tr("Page list") }.padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge, color = if (h.showPages) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             if (arrows) BarButton(L.KeyboardArrowRight, tr("Next page"), enabled = nb != null && ui.pageIndex < nb.pages.size - 1) { vm.goTo(ui.pageIndex + 1) }
             if (arrows && nb?.lockPages != true) BarButton(L.NoteAdd, tr("Add page")) { vm.addPage() }
             val page = nb?.pages?.getOrNull(ui.pageIndex)
@@ -450,98 +463,137 @@ private fun androidx.compose.foundation.layout.RowScope.NotebookTitle(h: PaneHan
     }
 }
 
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onClose: (String) -> Unit) {
-    Row(Modifier.weight(1f).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ws.tabs.toList().forEach { id ->
-                key(id) {
-                    val title = titles[id].orEmpty()
-                    val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
-                    val c = MaterialTheme.colorScheme
-                    val ink = if (on) c.onPrimary else if (visible) c.primary else c.onSurfaceVariant
-                    var at by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                    val now by androidx.compose.runtime.rememberUpdatedState(area)
-                    Row(
-                        Modifier.height(36.dp).widthIn(min = 110.dp, max = 230.dp).clip(RoundedCornerShape(11.dp))
-                            .background(if (on) c.primary else if (visible) c.primaryContainer else c.onSurface.copy(alpha = 0.07f))
-                            .onGloballyPositioned { at = it }
-                            // Pulling a tab down onto the page opens it beside the current one; sideways scrolls the tabs.
-                            .pointerInput(id) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { o -> at?.let { ws.tabPos = it.localToWindow(o); ws.draggedTab = id } },
-                                    onDragCancel = { ws.draggedTab = null },
-                                    onDragEnd = { dropSide(ws.tabPos, now)?.let { ws.split(id, it) }; ws.draggedTab = null },
-                                ) { change, _ -> change.consume(); at?.let { ws.tabPos = it.localToWindow(change.position) } }
-                            }
-                            .clickable { ws.show(id) }
-                            .semantics { contentDescription = tr("Tab: {0}", title) }
-                            .padding(start = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // In a split view the tab shows which half is its own.
-                        if (visible && ws.second != null) HalfPicture(first = id == ws.first, stacked = ws.stacked, ink)
-                        Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink)
-                        IconButton({ onClose(id) }, Modifier.size(34.dp)) { Icon(L.Close, tr("Close {0}", title), Modifier.size(15.dp), tint = ink) }
-                    }
-                }
-            }
-            if (others.isNotEmpty()) Box {
-                var open by remember { mutableStateOf(false) }
-                BarButton(L.Add, tr("Open another notebook")) { open = true }
-                PanelMenu(open, { open = false }) {
-                    others.take(40).forEach { (id, title) -> com.advnotes.app.ui.PanelItem(title, L.Book) { open = false; ws.open(id) } }
-                }
-            }
-        }
-        if (ws.second != null) BarButton(L.Fullscreen, tr("Close split view")) { ws.unsplit() }
-    }
-}
-
 /**
- * The line between the halves, and the [knob] in its middle: drag either to resize (almost to an edge closes
- * that half); tap the knob to swap the halves, turn the split, or end it.
+ * The open notebooks, all equally wide and together filling the bar. Drag a tab sideways to another place,
+ * or down onto the page to open it beside the current one.
  */
 @Composable
-private fun SplitHandle(modifier: Modifier, stacked: Boolean, area: Rect, moved: Float, onMoved: (Float) -> Unit, knob: Boolean) {
+private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, titles: Map<String, String>, area: Rect, others: List<Pair<String, String>>, onClose: (String) -> Unit) {
+    val density = LocalDensity.current
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 4.dp).height(36.dp)) {
+        val gap = with(density) { 4.dp.toPx() }
+        val n = ws.tabs.size.coerceAtLeast(1)
+        val step = (constraints.maxWidth + gap) / n
+        val stepNow by androidx.compose.runtime.rememberUpdatedState(step)
+        val width by androidx.compose.animation.core.animateFloatAsState(step - gap, androidx.compose.animation.core.spring(stiffness = 500f), label = "tab width")
+        ws.tabs.toList().forEachIndexed { i, id ->
+            key(id) {
+                var held by remember { mutableStateOf<Float?>(null) }   // left edge while it is dragged along the bar
+                val left by androidx.compose.animation.core.animateFloatAsState(held ?: (i * step),
+                    if (held != null) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(stiffness = 500f), label = "tab")
+                val place by androidx.compose.runtime.rememberUpdatedState(i)
+                val now by androidx.compose.runtime.rememberUpdatedState(area)
+                var at by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                val title = titles[id].orEmpty()
+                val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
+                val c = MaterialTheme.colorScheme
+                val ink = if (on) c.onPrimary else if (visible) c.primary else c.onSurfaceVariant
+                Row(
+                    Modifier.offset { IntOffset(left.roundToInt(), 0) }.zIndex(if (held != null) 1f else 0f)
+                        .width(with(density) { width.toDp() }).fillMaxHeight().clip(RoundedCornerShape(11.dp))
+                        .background(if (on) c.primary else if (visible || held != null) c.primaryContainer else c.onSurface.copy(alpha = 0.07f).compositeOver(c.surfaceContainer))
+                        .onGloballyPositioned { at = it }
+                        .clickable { ws.show(id) }
+                        .pointerInput(id) {
+                            var x = 0f
+                            fun end() { held = null; ws.draggedTab = null }
+                            detectDragGestures(
+                                onDragStart = { x = place * stepNow; held = x }, onDragCancel = { end() },
+                                onDragEnd = { if (ws.draggedTab != null) dropSide(ws.tabPos, now)?.let { ws.split(id, it) }; end() },
+                            ) { change, d ->
+                                change.consume()
+                                at?.let { ws.tabPos = it.localToWindow(change.position) }
+                                x += d.x
+                                if (now.contains(ws.tabPos)) { ws.draggedTab = id; held = null }   // over the page: it would open there
+                                else {
+                                    ws.draggedTab = null
+                                    held = x.coerceIn(0f, stepNow * (ws.tabs.size - 1))
+                                    ws.moveTab(id, ((held!! + stepNow / 2) / stepNow).toInt().coerceIn(0, ws.tabs.size - 1))
+                                }
+                            }
+                        }
+                        .semantics { contentDescription = tr("Tab: {0}", title) }
+                        .padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val roomy = step > with(density) { 92.dp.toPx() }
+                    // In a split view the tab shows which half is its own.
+                    if (visible && ws.second != null && roomy) HalfPicture(first = id == ws.first, stacked = ws.stacked, ink)
+                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink)
+                    if (roomy || on) IconButton({ onClose(id) }, Modifier.size(34.dp)) { Icon(L.Close, tr("Close {0}", title), Modifier.size(15.dp), tint = ink) }
+                }
+            }
+        }
+    }
+    if (others.isNotEmpty()) Box {
+        var open by remember { mutableStateOf(false) }
+        BarButton(L.Add, tr("Open another notebook")) { open = true }
+        PanelMenu(open, { open = false }) {
+            others.take(40).forEach { (id, title) -> com.advnotes.app.ui.PanelItem(title, L.Book) { open = false; ws.open(id) } }
+        }
+    }
+    if (ws.second != null) BarButton(L.Fullscreen, tr("Close split view")) { ws.unsplit() }
+}
+
+/** Thickness of the knob, and the length of one of its buttons. */
+private val KNOB = 24.dp
+private val KNOB_BUTTON = 30.dp
+
+/**
+ * The line between the halves, and the [knob] in its middle. Drag either and both halves follow (almost to an edge
+ * closes that half). A tap opens the knob up along the line: end the split before its middle, swap and turn after it.
+ */
+@Composable
+private fun SplitHandle(modifier: Modifier, stacked: Boolean, area: Rect, knob: Boolean) {
     val ws = AdvNotesApp.instance.workspace
-    var menu by remember { mutableStateOf(false) }
+    val c = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     val total = if (stacked) area.height else area.width
-    val now by androidx.compose.runtime.rememberUpdatedState(moved)
     val drag = Modifier.pointerInput(stacked, total) {
+        var f = 0f
+        fun end() {
+            ws.resizing = false
+            when {
+                f < 0.14f -> ws.unsplit(ws.second)
+                f > 0.86f -> ws.unsplit(ws.first)
+                f < 0.25f || f > 0.75f -> scope.launch {
+                    ws.resizing = true
+                    try { androidx.compose.animation.core.animate(ws.fraction, f.coerceIn(0.25f, 0.75f)) { v, _ -> ws.fraction = v } } finally { ws.resizing = false }
+                }
+            }
+        }
         detectDragGestures(
-            onDragStart = { onMoved(0f) }, onDragCancel = { onMoved(0f) },
-            onDragEnd = {
-                val f = ws.fraction + if (total > 0) now / total else 0f
-                onMoved(0f)
-                when { f < 0.14f -> ws.unsplit(ws.second); f > 0.86f -> ws.unsplit(ws.first); else -> ws.fraction = f.coerceIn(0.25f, 0.75f) }
-            },
-        ) { change, o -> change.consume(); onMoved(now + if (stacked) o.y else o.x) }
+            onDragStart = { f = ws.fraction; ws.knobOpen = false; ws.resizing = true },
+            onDragCancel = { end() }, onDragEnd = { end() },
+        ) { change, o -> change.consume(); if (total > 0) { f += (if (stacked) o.y else o.x) / total; ws.fraction = f.coerceIn(0.08f, 0.92f) } }
     }
-    // The pages are laid out again only on letting go: resizing them at every step would stutter.
-    val place = modifier.offset { if (stacked) IntOffset(0, moved.roundToInt()) else IntOffset(moved.roundToInt(), 0) }
-    val held = moved != 0f
-    if (!knob) {
-        Box(place.background(if (held) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant).then(drag))
-        return
+    val lit = ws.resizing || ws.knobOpen
+    if (!knob) { Box(modifier.background(if (lit) c.primary else c.outlineVariant).then(drag)); return }
+
+    val open by androidx.compose.animation.core.animateFloatAsState(if (ws.knobOpen) 1f else 0f, androidx.compose.animation.core.spring(stiffness = 700f), label = "knob")
+    val ink = if (lit) c.onPrimary else c.onSurfaceVariant
+    @Composable fun button(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, f: () -> Unit) = Box(
+        (if (stacked) Modifier.size(KNOB_BUTTON, KNOB) else Modifier.size(KNOB, KNOB_BUTTON)).clickable { ws.knobOpen = false; f() }, contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, Modifier.size(15.dp), tint = ink) }
+    /** [buttons] of the knob, as much of them as it has opened up. */
+    @Composable fun part(buttons: Int, content: @Composable () -> Unit) = Box(
+        (if (stacked) Modifier.size(KNOB_BUTTON * buttons * open, KNOB) else Modifier.size(KNOB, KNOB_BUTTON * buttons * open)).clipToBounds(), contentAlignment = Alignment.Center,
+    ) { if (open > 0.5f) content() }
+    val before: @Composable () -> Unit = { part(1) { button(L.Close, tr("End split view")) { ws.unsplit() } } }
+    val grip: @Composable () -> Unit = {
+        Box((if (stacked) Modifier.size(56.dp, KNOB) else Modifier.size(KNOB, 56.dp)).then(drag).clickable { ws.knobOpen = !ws.knobOpen }
+            .semantics { contentDescription = tr("Split view options") }, contentAlignment = Alignment.Center) {
+            Box((if (stacked) Modifier.size(26.dp, 3.5.dp) else Modifier.size(3.5.dp, 26.dp)).background(ink, RoundedCornerShape(2.dp)))
+        }
     }
-    Box(place) {
-        Surface(
-            if (stacked) Modifier.size(72.dp, 26.dp) else Modifier.size(26.dp, 72.dp),
-            shape = RoundedCornerShape(13.dp), shadowElevation = 4.dp, color = if (held || menu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-        ) {
-            Box(Modifier.fillMaxSize().then(drag).clickable { menu = true }.semantics { contentDescription = tr("Split view options") }, contentAlignment = Alignment.Center) {
-                Box((if (stacked) Modifier.size(30.dp, 4.dp) else Modifier.size(4.dp, 30.dp))
-                    .background(if (held || menu) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp)))
-            }
-        }
-        PanelMenu(menu, { menu = false }) {
-            Row(Modifier.padding(horizontal = 6.dp)) {
-                IconButton({ menu = false; ws.swap() }) { Icon(if (stacked) L.SwapVert else L.SwapHoriz, tr("Swap the two notebooks")) }
-                IconButton({ menu = false; ws.turn() }) { Icon(if (stacked) SideBySideIcon else StackedIcon, if (stacked) tr("Put them side by side") else tr("Put them one above the other")) }
-                IconButton({ menu = false; ws.unsplit() }) { Icon(L.Close, tr("End split view"), tint = MaterialTheme.colorScheme.error) }
-            }
-        }
+    val swap: @Composable () -> Unit = { button(if (stacked) L.SwapVert else L.SwapHoriz, tr("Swap the two notebooks")) { ws.swap() } }
+    val turn: @Composable () -> Unit = { button(if (stacked) SideBySideIcon else StackedIcon, if (stacked) tr("Put them side by side") else tr("Put them one above the other")) { ws.turn() } }
+    // One button before the middle and two after it: shifted by half a button, so the grip itself never moves.
+    val shift = KNOB_BUTTON / 2 * open
+    Surface(modifier.offset(if (stacked) shift else 0.dp, if (stacked) 0.dp else shift), shape = RoundedCornerShape(KNOB / 2), shadowElevation = 3.dp,
+        color = if (lit) c.primary else c.surfaceContainerHighest) {
+        if (stacked) Row(verticalAlignment = Alignment.CenterVertically) { before(); grip(); part(2) { Row { swap(); turn() } } }
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) { before(); grip(); part(2) { Column { swap(); turn() } } }
     }
 }
 

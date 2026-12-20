@@ -1,5 +1,18 @@
 package com.advnotes.app.editor
 
+import com.advnotes.app.ui.PanelItem
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import com.advnotes.app.model.source
 import com.advnotes.app.ui.L
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.selected
@@ -29,10 +42,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -81,13 +92,13 @@ private fun renderThumb(nb: Notebook, page: Page, widthPx: Int, pressureCurve: F
     c.scale(s, s)
     val bg = page.background?.let { Backgrounds.getThumb(nb.id, it, widthPx * 2, onBgReady) }
     StrokeRenderer(pressureCurve).drawPage(c, page, nb.paper, nb.paperColor, background = bg,
-        images = { Backgrounds.getThumb(nb.id, com.advnotes.app.model.PageBackground(it.asset), widthPx, onBgReady) })
+        images = { Backgrounds.getThumb(nb.id, it.source, widthPx, onBgReady) })
     return bmp
 }
 
 /**
- * Left-hand list of page previews. Tap a page to go to it; the star bookmarks a page into named groups, and the
- * chips on top filter the list down to one group.
+ * The pages beside the notebook. Tap one to go to it, hold and drag it to another place, and use the menu under it
+ * (or pick several) to turn, copy, delete it or change its paper. Groups filter the pages down to bookmarked ones.
  */
 @Composable
 fun PagesSidebar(
@@ -116,18 +127,49 @@ fun PagesSidebar(
         if (filter == null) nb.pages.indices.toList()
         else { val ids = nb.bookmarks.filter { it.groupId == filter }.map { it.pageId }.toSet(); nb.pages.indices.filter { nb.pages[it].id in ids } }
     }
-    val listState = rememberLazyListState()
+    var paperFor by remember { mutableStateOf<Set<String>?>(null) }
+    val grid = rememberLazyGridState()
     LaunchedEffect(pageIndex, filter) {
         val at = indices.indexOf(pageIndex)
-        if (at >= 0) listState.animateScrollToItem(at)
+        if (at >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == at && it.offset.y >= 0 && it.offset.y + it.size.height <= grid.layoutInfo.viewportEndOffset }) grid.animateScrollToItem(at)
+    }
+    // Dragging a page to another place: the order shown meanwhile, the page, and where its top left corner is in the grid.
+    var order by remember(indices) { mutableStateOf(indices) }
+    var dragged by remember { mutableStateOf<String?>(null) }
+    var dragAt by remember { mutableStateOf(Offset.Zero) }
+    val canMove = filter == null && !selecting && !nb.lockPages
+    /** Makes room where the dragged page is now held. */
+    fun settle() {
+        val id = dragged ?: return
+        val me = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return
+        val mid = dragAt + Offset(me.size.width / 2f, me.size.height / 2f)
+        val over = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key != id && mid.x >= it.offset.x && mid.x < it.offset.x + it.size.width && mid.y >= it.offset.y && mid.y < it.offset.y + it.size.height } ?: return
+        val from = order.indexOfFirst { nb.pages[it].id == id }; val to = order.indexOfFirst { nb.pages[it].id == over.key }
+        if (from >= 0 && to >= 0) order = order.toMutableList().apply { add(to, removeAt(from)) }
+    }
+    // Held near the top or bottom, the pages scroll along.
+    fun edge(): Float {
+        val me = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == dragged } ?: return 0f
+        val below = dragAt.y + me.size.height - grid.layoutInfo.viewportEndOffset
+        return (if (dragAt.y < 0) dragAt.y / 12 else if (below > 0) below / 12 else 0f).coerceIn(-28f, 28f)
+    }
+    val atEdge by remember { androidx.compose.runtime.derivedStateOf { dragged != null && edge() != 0f } }
+    LaunchedEffect(atEdge) {
+        while (atEdge) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (grid.scrollBy(edge()) == 0f) break
+            settle()
+        }
     }
 
-    Surface(modifier, tonalElevation = 2.dp, shadowElevation = 2.dp) {
+    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (selecting) tr("{0} selected", picked.size) else tr("Pages"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
                     maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (selecting) {
+                    IconButton(onClick = { vm.rotatePages(picked) }, Modifier.size(40.dp), enabled = picked.isNotEmpty()) { Icon(L.Rotate, tr("Rotate")) }
+                    IconButton(onClick = { paperFor = picked }, Modifier.size(40.dp), enabled = picked.isNotEmpty()) { Icon(L.GridOn, tr("Change template…")) }
                     IconButton(onClick = { confirmDelete = picked }, Modifier.size(40.dp), enabled = picked.isNotEmpty() && !nb.lockPages) {
                         Icon(L.Delete, tr("Delete selected pages"))
                     }
@@ -168,26 +210,62 @@ fun PagesSidebar(
                     modifier = Modifier.padding(12.dp),
                 )
             }
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f),
-                state = listState,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            LazyVerticalGrid(
+                GridCells.Fixed(if (maxWidth >= 230.dp) 2 else 1),
+                Modifier.fillMaxSize(),
+                state = grid,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp, 8.dp, 12.dp, 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(indices, key = { nb.pages[it].id }) { i ->
+                items(order, key = { nb.pages[it].id }) { i ->
                     val id = nb.pages[i].id
+                    val mine = dragged == id
+                    val canMoveNow by rememberUpdatedState(canMove)
                     PageItem(
-                        nb, i, selected = i == pageIndex, pressureCurve,
+                        nb, i, number = order.indexOf(i) + 1, selected = i == pageIndex, pressureCurve,
                         onGo = { if (selecting) picked = if (id in picked) picked - id else picked + id else onGo(i) },
-                        onStar = { chooserFor = i },
                         picked = if (selecting) id in picked else null,
-                        onDelete = if (nb.lockPages) null else ({ confirmDelete = setOf(id) }),
+                        modifier = (if (mine) Modifier.zIndex(1f).graphicsLayer {
+                            val o = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset
+                            if (o != null) { translationX = dragAt.x - o.x; translationY = dragAt.y - o.y }
+                            scaleX = 1.05f; scaleY = 1.05f; alpha = 0.92f
+                        } else Modifier.animateItem()),
+                        dragger = Modifier.pointerInput(id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { if (canMoveNow) { dragged = id; dragAt = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset?.let { Offset(it.x.toFloat(), it.y.toFloat()) } ?: Offset.Zero } },
+                                onDragCancel = { dragged = null; order = indices },
+                                onDragEnd = { if (dragged != null) { dragged = null; vm.orderPages(order.map { nb.pages[it].id }) } },
+                            ) { change, d -> change.consume(); if (dragged == id) { dragAt += d; settle() } }
+                        },
+                        menu = { close ->
+                            PanelItem(tr("Rotate"), L.Rotate) { close(); vm.rotatePages(setOf(id)) }
+                            if (nb.pages[i].background == null) PanelItem(tr("Change template…"), L.GridOn) { close(); paperFor = setOf(id) }
+                            PanelItem(tr("Bookmark…"), L.Star) { close(); chooserFor = i }
+                            if (!nb.lockPages) {
+                                PanelItem(tr("Duplicate"), L.ContentCopy) { close(); vm.duplicatePages(setOf(id)) }
+                                PanelItem(tr("New page after this one"), L.AddPage) { close(); vm.addPageAfter(id) }
+                                PanelItem(tr("Delete"), L.Trash, danger = true) { close(); confirmDelete = setOf(id) }
+                            }
+                        },
                     )
                 }
+            }
             }
         }
     }
 
+    paperFor?.let { ids ->
+        var style by remember { mutableStateOf(nb.pages.firstOrNull { it.id in ids }?.paper ?: nb.paper) }
+        AlertDialog(
+            onDismissRequest = { paperFor = null },
+            title = { Text(tr("Template")) },
+            text = { com.advnotes.app.ui.PaperPicker(style) { style = it } },
+            confirmButton = { TextButton({ vm.setPaper(style, ids); paperFor = null; selecting = false; picked = emptySet() }) { Text(tr("Apply")) } },
+            dismissButton = { TextButton({ paperFor = null }) { Text(tr("Cancel")) } },
+        )
+    }
     chooserFor?.let { i ->
         val page = nb.pages.getOrNull(i)
         if (page == null) chooserFor = null
@@ -199,7 +277,7 @@ fun PagesSidebar(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text(tr("Delete {0}?", label)) },
-            text = { Text(tr("This can't be undone.")) },
+            text = { Text(tr("Undo brings it back while the notebook is open.")) },
             confirmButton = {
                 TextButton(onClick = {
                     vm.deletePages(ids); confirmDelete = null
@@ -220,57 +298,51 @@ fun PagesSidebar(
 
 @Composable
 private fun PageItem(
-    nb: Notebook, index: Int, selected: Boolean, pressureCurve: Float, onGo: () -> Unit, onStar: () -> Unit,
-    picked: Boolean? = null, onDelete: (() -> Unit)? = null,
+    nb: Notebook, index: Int, number: Int, selected: Boolean, pressureCurve: Float, onGo: () -> Unit, picked: Boolean?,
+    modifier: Modifier, dragger: Modifier, menu: @Composable (close: () -> Unit) -> Unit,
 ) {
     val page = nb.pages[index]
-    val widthPx = with(LocalDensity.current) { 120.dp.roundToPx() }
+    val cs = MaterialTheme.colorScheme
+    val widthPx = with(LocalDensity.current) { 130.dp.roundToPx() }
     var tick by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf(false) }
     val img by produceState<ImageBitmap?>(null, page, nb.paper, nb.paperColor, tick) {
         value = withContext(Dispatchers.Default) { renderThumb(nb, page, widthPx, pressureCurve) { tick++ }.asImageBitmap() }
     }
     val groups = nb.bookmarks.filter { it.pageId == page.id }.mapNotNull { b -> nb.groups.firstOrNull { it.id == b.groupId } }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(PAGE_WIDTH / page.height).clip(RoundedCornerShape(6.dp))
-                .background(Color.White)
-                .border(
-                    if (selected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    RoundedCornerShape(6.dp),
-                )
-                .clickable(onClickLabel = tr("Go to page"), role = Role.Button, onClick = onGo)
+            Modifier.fillMaxWidth().aspectRatio(PAGE_WIDTH / page.height).clip(RoundedCornerShape(8.dp)).background(Color.White)
+                .border(if (selected) BorderStroke(2.5.dp, cs.primary) else BorderStroke(1.dp, cs.outlineVariant), RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = tr("Go to page"), role = Role.Button, onClick = onGo).then(dragger)
                 .semantics {
                     this.selected = selected
                     if (picked != null) stateDescription = if (picked) tr("Picked") else tr("Not picked")
                 },
         ) {
-            img?.let { Image(it, tr("Page {0}", index + 1), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
-            Box(
-                Modifier.align(Alignment.TopEnd).clickable(onClick = onStar).padding(6.dp).size(26.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape), contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (groups.isNotEmpty()) L.Star else L.StarBorder,
-                    if (groups.isNotEmpty()) tr("Edit bookmark groups") else tr("Bookmark page"),
-                    Modifier.size(15.dp),
-                    tint = groups.firstOrNull()?.let { Color(it.color).copy(alpha = 1f) }?.takeIf { groups.isNotEmpty() } ?: Color.White,
-                )
-            }
+            img?.let { Image(it, tr("Page {0}", number), Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
             if (picked != null) {
-                if (picked) Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
+                if (picked) Box(Modifier.matchParentSize().background(cs.primary.copy(alpha = 0.18f)))
                 Icon(
                     if (picked) L.CheckCircle else L.RadioButtonUnchecked, null,
-                    Modifier.align(Alignment.TopStart).padding(5.dp).size(24.dp).background(Color.White, CircleShape),
-                    tint = if (picked) MaterialTheme.colorScheme.primary else Color.Gray,
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).background(Color.White, CircleShape),
+                    tint = if (picked) Color(0xFF3B6CFF) else Color.Gray,
                 )
-            } else if (onDelete != null) Box(
-                Modifier.align(Alignment.TopStart).clickable(onClick = onDelete).padding(6.dp).size(26.dp).background(Color.Black.copy(alpha = 0.38f), CircleShape), contentAlignment = Alignment.Center,
-            ) { Icon(L.Delete, tr("Delete page {0}", index + 1), Modifier.size(15.dp), tint = Color.White) }
-            if (groups.isNotEmpty()) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
+            }
+            if (groups.isNotEmpty()) Row(Modifier.align(Alignment.TopStart).padding(6.dp)
                 .semantics { contentDescription = tr("Bookmarked in: {0}", groups.joinToString(", ") { it.name }) }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                groups.forEach { g -> Box(Modifier.size(9.dp).background(Color(g.color), CircleShape).border(1.dp, Color.White, CircleShape)) }
+                groups.forEach { g -> Box(Modifier.size(10.dp).background(Color(g.color), CircleShape).border(1.dp, Color.White, CircleShape)) }
             }
         }
-        Text("${index + 1}", style = MaterialTheme.typography.labelMedium, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            Row(Modifier.clip(RoundedCornerShape(9.dp)).clickable(enabled = picked == null) { open = true }.semantics { contentDescription = tr("Options for page {0}", number) }
+                .padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                val ink = if (selected) cs.primary else cs.onSurface
+                Text("$number", style = MaterialTheme.typography.labelLarge, color = ink)
+                if (picked == null) Icon(L.Down, null, Modifier.padding(start = 3.dp).size(14.dp), tint = ink)
+            }
+            com.advnotes.app.ui.PanelMenu(open, { open = false }) { menu { open = false } }
+        }
     }
 }
 

@@ -1,5 +1,7 @@
 package com.advnotes.app.ink
 
+import com.advnotes.app.model.lockedIds
+import com.advnotes.app.model.source
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -215,8 +217,9 @@ class InkCanvasView(context: Context) : View(context) {
 
     /** Selects the picture or text box at page point (x, y), topmost first. False when there is none. */
     private fun selectObjectAt(x: Float, y: Float): Boolean {
-        val text = page.texts.lastOrNull { t -> x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t) }
-        val image = if (text == null) page.images.lastOrNull { im -> x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h } else null
+        val locked = page.lockedIds
+        val text = page.texts.lastOrNull { t -> t.id !in locked && x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t) }
+        val image = if (text == null) page.images.lastOrNull { im -> im.id !in locked && x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h } else null
         if (text == null && image == null) return false
         loopArea = null
         setSelection(emptySet(), setOfNotNull(text?.id), setOfNotNull(image?.id))
@@ -226,7 +229,8 @@ class InkCanvasView(context: Context) : View(context) {
     /** Everything on the active page. */
     fun selectAll() {
         loopArea = null
-        setSelection(page.strokes.map { it.id }.toSet(), page.texts.map { it.id }.toSet(), page.images.map { it.id }.toSet(), page.audios.map { it.id }.toSet())
+        val locked = page.lockedIds
+        setSelection(page.strokes.map { it.id }.toSet() - locked, page.texts.map { it.id }.toSet() - locked, page.images.map { it.id }.toSet() - locked, page.audios.map { it.id }.toSet() - locked)
     }
 
     private var tapStopped = false
@@ -487,7 +491,8 @@ class InkCanvasView(context: Context) : View(context) {
 
     /** Placed pictures, loaded in the background; the page redraws when one is ready. */
     private val liveImages: (com.advnotes.app.model.ImageBox) -> Bitmap? = { im ->
-        Backgrounds.get(notebookId, com.advnotes.app.model.PageBackground(im.asset)) { layerDirty = true; invalidate() }
+        val shown = im.crop?.takeIf { it.size == 4 && it[2] > it[0] }?.let { it[2] - it[0] } ?: 1f
+        Backgrounds.get(notebookId, im.source, (im.w * scale / shown).toInt()) { layerDirty = true; invalidate() }
     }
     /**
      * Pictures for the cached layer, which is drawn in software after every stroke: a 2000 px photo
@@ -504,7 +509,7 @@ class InkCanvasView(context: Context) : View(context) {
             val tw = kotlin.math.ceil(im.w * scale / fw).toInt().coerceAtLeast(1)
             val th = kotlin.math.ceil(im.h * scale / fh).toInt().coerceAtLeast(1)
             if (tw >= full.width || th >= full.height) full else {
-                val key = im.id + "/" + im.asset
+                val key = im.id + "/" + im.asset + im.rot
                 val have = scaledImages[key]
                 if (have != null && have.width == tw && have.height == th) have
                 else runCatching { Bitmap.createScaledBitmap(full, tw, th, true) }.getOrNull()
@@ -512,6 +517,7 @@ class InkCanvasView(context: Context) : View(context) {
             }
         }
     }
+    private var sheetsShown = 1
     private class ScaledBg(val src: Bitmap, val bmp: Bitmap)
     /** Backgrounds of the pages on screen at the current zoom, newest last. */
     private val scaledBgs = LinkedHashMap<String, ScaledBg>(8, 0.75f, true)
@@ -524,16 +530,16 @@ class InkCanvasView(context: Context) : View(context) {
         scaledBgs[p.id]?.let { if (it.src === full && it.bmp.width == tw && it.bmp.height == th) return it.bmp }
         val bmp = runCatching { Bitmap.createScaledBitmap(full, tw, th, true) }.getOrNull() ?: return full
         scaledBgs[p.id] = ScaledBg(full, bmp)
-        while (scaledBgs.size > 3) scaledBgs.remove(scaledBgs.keys.first())
+        while (scaledBgs.size > max(3, sheetsShown + 1)) scaledBgs.remove(scaledBgs.keys.first())
         return bmp
     }
     private val nowImages: (com.advnotes.app.model.ImageBox) -> Bitmap? = { im ->
-        Backgrounds.renderNow(notebookId, com.advnotes.app.model.PageBackground(im.asset))
+        Backgrounds.renderNow(notebookId, im.source)
     }
 
     private fun backgroundBitmap(p: Page): Bitmap? {
         val bg = p.background ?: return null
-        return Backgrounds.get(notebookId, bg) { layerDirty = true; invalidate() }
+        return Backgrounds.get(notebookId, bg, (PAGE_WIDTH * scale).toInt()) { layerDirty = true; invalidate() }
     }
 
     // ---- viewport: view = page * scale + (tx, ty) ----
@@ -665,15 +671,26 @@ class InkCanvasView(context: Context) : View(context) {
     // Viewport
     // ------------------------------------------------------------------------------------
 
+    /** True while the view is being resized by hand: it is then drawn straight to the screen, without its cached layer. */
+    var resizing = false
+        set(v) {
+            if (field == v) return
+            field = v
+            if (!v && layer == null && width > 0 && height > 0) layer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            layerDirty = true; invalidate()
+        }
+
+    private fun fitScale(vw: Int, vh: Int): Float {
+        val margin = 16f * density
+        // On wide screens don't let the page get absurdly large: fit height if width-fit is >1.6x
+        return min((vw - insetLeft - insetRight - 2 * margin) / PAGE_WIDTH, (vh - insetTop - insetBottom - 2 * margin) / page.height * 1.6f).coerceAtLeast(0.02f)
+    }
+
     fun fitPage() {
         if (width == 0) return
         val margin = 16f * density
         val w = width - insetLeft - insetRight
-        val h = height - insetTop - insetBottom
-        scale = (w - 2 * margin) / PAGE_WIDTH
-        // On wide screens don't let the page get absurdly large: fit height if width-fit is >1.6x
-        val hScale = (h - 2 * margin) / page.height
-        if (scale > hScale * 1.6f) scale = hScale * 1.6f
+        scale = fitScale(width, height)
         tx = insetLeft + (w - PAGE_WIDTH * scale) / 2f
         ty = insetTop + margin
         afterViewportChange()
@@ -724,15 +741,17 @@ class InkCanvasView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         layer?.recycle(); layer = null
         if (w > 0 && h > 0) {
-            layer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            if (!resizing) layer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             if (!viewportInit) {
                 viewportInit = true; fitPage()
                 if (strip.isNotEmpty()) restoreDocY?.let { ty = insetTop - it * scale; restoreDocY = null; clampViewport(); afterViewportChange() }
             }
-            else if (w != oldw) {
-                // width changed (panel opened/closed, rotation): refit, keeping the same spot of the document on screen
+            else if (w != oldw || resizing) {
+                // Size changed (split moved, panel opened, rotation): a page that fitted still does, a zoomed one grows and
+                // shrinks along, and the same spot of the document stays on screen.
                 val docY = (insetTop - ty) / scale
-                fitPage()
+                if (oldw <= 0 || abs(scale / fitScale(oldw, oldh) - 1f) < 0.03f) fitPage()
+                else if (w != oldw) { val k = w / oldw.toFloat(); val s = (scale * k).coerceIn(0.25f, 8f); tx *= s / scale; scale = s }
                 ty = insetTop - docY * scale
                 clampViewport(); afterViewportChange()
             } else { clampViewport(); afterViewportChange() }
@@ -764,6 +783,11 @@ class InkCanvasView(context: Context) : View(context) {
         c.drawColor(deskColor)
         if (continuous) {
             var i = at - 1
+            sheetsShown = 1
+            while (i >= 0 && toViewY(rel(i) + sheet(i).height) > 0) { sheetsShown++; i-- }
+            i = at + 1
+            while (i < strip.size && toViewY(rel(i)) < height) { sheetsShown++; i++ }
+            i = at - 1
             while (i >= 0 && toViewY(rel(i) + sheet(i).height) > 0) { drawSheet(c, strip[i], rel(i), forLayer, neighbour = true); i-- }
             i = at + 1
             while (i < strip.size && toViewY(rel(i)) < height) { drawSheet(c, strip[i], rel(i), forLayer, neighbour = true); i++ }
@@ -870,13 +894,13 @@ class InkCanvasView(context: Context) : View(context) {
         val erasing = mode == Mode.ERASE && eraseStrokes != null
         val shown = if (erasing) page.copy(strokes = eraseStrokes!!, texts = eraseTexts!!) else page
         val l = layer
-        if (directDraw || erasing || l == null) {
+        if (directDraw || resizing || erasing || l == null) {
             drawScene(canvas, shown)
         } else {
             if (layerDirty) {
                 // Keys are "image id/asset": drop the copies of pictures that are nowhere near.
                 val near = if (continuous) strip.subList((at - 2).coerceAtLeast(0), (at + 3).coerceAtMost(strip.size)) else listOf(page)
-                if (scaledImages.size > near.sumOf { it.images.size }) scaledImages.keys.retainAll(near.flatMap { p -> p.images.map { it.id + "/" + it.asset } }.toSet())
+                if (scaledImages.size > near.sumOf { it.images.size }) scaledImages.keys.retainAll(near.flatMap { p -> p.images.map { it.id + "/" + it.asset + it.rot } }.toSet())
                 drawScene(Canvas(l), page, forLayer = true)
                 layerDirty = false
                 pendingStrokes.clear()
@@ -982,6 +1006,7 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(r.right, r.bottom, hr, handlePaint)
             canvas.drawCircle(r.right, r.bottom, hr * 0.5f, handleInner)
         }
+        drawPadlocks(canvas)
         if (mode == Mode.ERASE) {
             canvas.drawCircle(toViewX(lastEX), toViewY(lastEY), tool.eraserSize / 2f, cursorPaint)
         } else if (hoverX >= 0 && mode == Mode.IDLE) {
@@ -1082,6 +1107,11 @@ class InkCanvasView(context: Context) : View(context) {
             }
             return true
         }
+        padlockTap?.let { act ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) { padlockTap = null; if (hypot(e.x - audioDownX, e.y - audioDownY) < 16 * density) act() }
+            else if (e.actionMasked == MotionEvent.ACTION_CANCEL) padlockTap = null
+            if (e.actionMasked != MotionEvent.ACTION_DOWN) return true
+        }
         if (linkGesture && e.actionMasked != MotionEvent.ACTION_DOWN) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) linkGesture = false
             return true
@@ -1092,7 +1122,15 @@ class InkCanvasView(context: Context) : View(context) {
                 tapStopped = flinging || scrollAnim != null
                 tapHadSelection = selection != null
                 stopFling()
-                if (continuous) { listener?.onTouchStart(); if (selection?.let { selTouches(it, e.x, e.y) } != true) activateAt(e.y) }
+                padlockTap = null
+                val grip = !isStylus(e.getToolType(0))
+                val onOpenLock = selection != null && padlockAction(e.x, e.y, grip) != null
+                if (continuous) { listener?.onTouchStart(); if (!onOpenLock && selection?.let { selTouches(it, e.x, e.y) } != true) activateAt(e.y) }
+                padlockAction(e.x, e.y, grip)?.let { act ->
+                    padlockTap = act; audioDownX = e.x; audioDownY = e.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
                 // An audio card's play button and progress bar take the tap; the rest of the
                 // card belongs to the tool (or to moving the card while it is selected).
                 val ax = toPageX(e.x); val ay = toPageY(e.y)
@@ -1446,16 +1484,17 @@ class InkCanvasView(context: Context) : View(context) {
         val strokes = eraseStrokes ?: return
         val texts = eraseTexts ?: return
         val r = tool.eraserSize / 2f / scale
+        val locked = page.lockedIds
         if (tool.eraserMode == EraserMode.STROKE) {
-            if (strokes.removeAll { Geometry.strokeHitsCircle(it, x, y, r) }) eraseChanged = true
+            if (strokes.removeAll { it.id !in locked && Geometry.strokeHitsCircle(it, x, y, r) }) eraseChanged = true
             if (texts.removeAll { t ->
-                    x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t)
+                    t.id !in locked && x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t)
                 }) eraseChanged = true
         } else {
             var i = 0
             while (i < strokes.size) {
                 val s = strokes[i]
-                if (Geometry.strokeHitsCircle(s, x, y, r)) {
+                if (s.id !in locked && Geometry.strokeHitsCircle(s, x, y, r)) {
                     val pieces = Geometry.eraseFromStroke(s, x, y, r)
                     if (pieces != null) {
                         strokes.removeAt(i)
@@ -1505,8 +1544,9 @@ class InkCanvasView(context: Context) : View(context) {
             Mode.TEXT -> {
                 if (hypot(curX - startX, curY - startY) * scale < 12 * density) {
                     // tap: edit the text under the pen, or start a box of default width
+                    val locked = page.lockedIds
                     val hit = page.texts.lastOrNull { t ->
-                        startX >= t.x && startX <= t.x + t.width && startY >= t.y && startY <= t.y + renderer.textHeight(t)
+                        t.id !in locked && startX >= t.x && startX <= t.x + t.width && startY >= t.y && startY <= t.y + renderer.textHeight(t)
                     }
                     val w = (PAGE_WIDTH - startX - 10f * com.advnotes.app.model.MM).coerceIn(120f, PAGE_WIDTH * 0.45f)
                     listener?.onTextRequest(startX, startY, hit, hit?.width ?: w)
@@ -1654,14 +1694,15 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun finishLasso() {
+        val locked = page.lockedIds
         // A tap (no real loop drawn) selects the text box or picture under the pen — big boxes are hard to circle.
         var l0 = Float.MAX_VALUE; var t0 = Float.MAX_VALUE; var r0 = -Float.MAX_VALUE; var b0 = -Float.MAX_VALUE
         for (i in lassoPts.indices step 2) { l0 = min(l0, lassoPts[i]); r0 = max(r0, lassoPts[i]); t0 = min(t0, lassoPts[i + 1]); b0 = max(b0, lassoPts[i + 1]) }
         if (lassoPts.size >= 2 && max(r0 - l0, b0 - t0) * scale < 14 * density) {
             val px = lassoPts[0]; val py = lassoPts[1]
-            val text = page.texts.lastOrNull { t -> px >= t.x && px <= t.x + t.width && py >= t.y && py <= t.y + renderer.textHeight(t) }
-            val image = if (text == null) page.images.lastOrNull { im -> px >= im.x && px <= im.x + im.w && py >= im.y && py <= im.y + im.h } else null
-            val audio = if (text == null && image == null) page.audios.lastOrNull { ab -> px >= ab.x && px <= ab.x + ab.w && py >= ab.y && py <= ab.y + ab.h } else null
+            val text = page.texts.lastOrNull { t -> t.id !in locked && px >= t.x && px <= t.x + t.width && py >= t.y && py <= t.y + renderer.textHeight(t) }
+            val image = if (text == null) page.images.lastOrNull { im -> im.id !in locked && px >= im.x && px <= im.x + im.w && py >= im.y && py <= im.y + im.h } else null
+            val audio = if (text == null && image == null) page.audios.lastOrNull { ab -> ab.id !in locked && px >= ab.x && px <= ab.x + ab.w && py >= ab.y && py <= ab.y + ab.h } else null
             if (text != null || image != null || audio != null)
                 setSelection(emptySet(), setOfNotNull(text?.id), setOfNotNull(image?.id), setOfNotNull(audio?.id))
             return
@@ -1669,16 +1710,16 @@ class InkCanvasView(context: Context) : View(context) {
         if (lassoPts.size < 6) return
         loopArea = RectF(l0.coerceAtLeast(0f), t0.coerceAtLeast(0f), r0.coerceAtMost(PAGE_WIDTH), b0.coerceAtMost(page.height))
         val poly = lassoPts.toFloatArray()
-        val strokes = page.strokes.filter { Geometry.strokeInPolygon(it, poly) }
+        val strokes = page.strokes.filter { it.id !in locked && Geometry.strokeInPolygon(it, poly) }
         // a text box counts when the loop takes in where it starts, its first line or its middle
         val texts = page.texts.filter { t ->
             val h = renderer.textHeight(t); val line = min(h, t.size * 1.3f)
-            Geometry.pointInPolygon(t.x + t.width / 2, t.y + h / 2, poly) ||
+            t.id !in locked && (Geometry.pointInPolygon(t.x + t.width / 2, t.y + h / 2, poly) ||
                 Geometry.pointInPolygon(t.x + min(t.width, 60f) / 2, t.y + line / 2, poly) ||
-                Geometry.pointInPolygon(t.x + t.width / 2, t.y + line / 2, poly)
+                Geometry.pointInPolygon(t.x + t.width / 2, t.y + line / 2, poly))
         }
-        val images = page.images.filter { im -> Geometry.pointInPolygon(im.x + im.w / 2, im.y + im.h / 2, poly) }
-        val audios = page.audios.filter { ab -> Geometry.pointInPolygon(ab.x + ab.w / 2, ab.y + ab.h / 2, poly) }
+        val images = page.images.filter { im -> im.id !in locked && Geometry.pointInPolygon(im.x + im.w / 2, im.y + im.h / 2, poly) }
+        val audios = page.audios.filter { ab -> ab.id !in locked && Geometry.pointInPolygon(ab.x + ab.w / 2, ab.y + ab.h / 2, poly) }
         if (strokes.isEmpty() && texts.isEmpty() && images.isEmpty() && audios.isEmpty()) {
             // On an imported page, circling printed content selects that region (for Solve / To text).
             if (page.background != null) {
@@ -1697,26 +1738,32 @@ class InkCanvasView(context: Context) : View(context) {
         setSelection(strokes.map { it.id }.toSet(), texts.map { it.id }.toSet(), images.map { it.id }.toSet(), audios.map { it.id }.toSet())
     }
 
-    private fun setSelection(strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet()) {
+    /** The rectangle around the given items of page [p], or null when none of them is on it. */
+    private fun boundsOf(p: Page, strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String>, audioIds: Set<String>): RectF? {
         val b = RectF()
         var first = true
         val tmp = RectF()
-        for (s in page.strokes) if (s.id in strokeIds) {
+        for (s in p.strokes) if (s.id in strokeIds) {
             Geometry.bounds(s, tmp); if (first) { b.set(tmp); first = false } else b.union(tmp)
         }
-        for (t in page.texts) if (t.id in textIds) {
+        for (t in p.texts) if (t.id in textIds) {
             tmp.set(t.x, t.y, t.x + t.width, t.y + renderer.textHeight(t))
             if (first) { b.set(tmp); first = false } else b.union(tmp)
         }
-        for (im in page.images) if (im.id in imageIds) {
+        for (im in p.images) if (im.id in imageIds) {
             tmp.set(im.x, im.y, im.x + im.w, im.y + im.h)
             if (first) { b.set(tmp); first = false } else b.union(tmp)
         }
-        for (ab in page.audios) if (ab.id in audioIds) {
+        for (ab in p.audios) if (ab.id in audioIds) {
             tmp.set(ab.x, ab.y, ab.x + ab.w, ab.y + ab.h)
             if (first) { b.set(tmp); first = false } else b.union(tmp)
         }
-        if (first) { clearSelection(); return }
+        return if (first) null else b
+    }
+
+    private fun setSelection(strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet()) {
+        val b = boundsOf(page, strokeIds, textIds, imageIds, audioIds)
+        if (b == null) { clearSelection(); return }
         b.inset(-6f, -6f)
         selection = Selection(strokeIds, textIds, b, imageIds, audioIds)
         selDx = 0f; selDy = 0f; selScale = 1f
@@ -1750,6 +1797,85 @@ class InkCanvasView(context: Context) : View(context) {
         selDx = 0f; selDy = 0f; selScale = 1f
         commit(page.copy(strokes = strokes, texts = texts, images = images, audios = audios))
         setSelection(sel.strokeIds, sel.textIds, sel.imageIds, sel.audioIds)
+    }
+
+    // ---- locking things in place ----
+
+    /** Padlocks by lock: worked out again only when the page changes. */
+    private val lockBounds = HashMap<String, Pair<Page, RectF?>>()
+    private fun lockRect(p: Page, l: com.advnotes.app.model.Lock): RectF? {
+        lockBounds[l.id]?.let { if (it.first === p) return it.second }
+        val ids = l.items.toSet()
+        return boundsOf(p, ids, ids, ids, ids).also { if (lockBounds.size > 200) lockBounds.clear(); lockBounds[l.id] = p to it }
+    }
+    private val padlockSize get() = (24f * scale).coerceIn(7f * density, 13f * density)
+    /** Middle of a padlock in view px: on the top right corner, but never off the page. */
+    private fun padlockAt(r: RectF, dy: Float): android.graphics.PointF {
+        val s = padlockSize
+        return android.graphics.PointF(min(toViewX(r.right), toViewX(PAGE_WIDTH) - s - density), max(toViewY(r.top + dy), toViewY(dy) + s + density))
+    }
+
+    /** Locks what is selected: nothing selects, moves or erases it until its padlock is tapped. */
+    fun lockSelection() {
+        val ids = selection?.ids?.takeIf { it.isNotEmpty() } ?: return
+        clearSelection()
+        commit(page.copy(locked = page.locked.map { l -> l.copy(items = l.items - ids) }.filter { it.items.isNotEmpty() } + com.advnotes.app.model.Lock(items = ids.toList())))
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        invalidate()
+    }
+
+    private fun unlock(l: com.advnotes.app.model.Lock) {
+        commit(page.copy(locked = page.locked.filter { it.id != l.id }))
+        val ids = l.items.toSet()
+        loopArea = null
+        setSelection(page.strokes.map { it.id }.toSet() intersect ids, page.texts.map { it.id }.toSet() intersect ids,
+            page.images.map { it.id }.toSet() intersect ids, page.audios.map { it.id }.toSet() intersect ids)
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+
+    /** What tapping (x, y) on a padlock does, if there is one: the open one locks the selection, a closed one unlocks. */
+    private fun padlockAction(x: Float, y: Float, finger: Boolean): (() -> Unit)? {
+        val reach = padlockSize + (if (finger) 9f else 3f) * density
+        selection?.takeIf { it.ids.isNotEmpty() && mode == Mode.IDLE }?.let { sel ->
+            val c = padlockAt(sel.bounds, 0f)
+            if (hypot(x - c.x, y - c.y) < reach) return ::lockSelection
+        }
+        val l = page.locked.firstOrNull { l -> lockRect(page, l)?.let { r -> padlockAt(r, 0f).let { hypot(x - it.x, y - it.y) < reach } } == true } ?: return null
+        return { unlock(l) }
+    }
+    /** Middle of the first padlock on the active page in view px, for tests. */
+    val padlock: android.graphics.PointF? get() = (selection?.takeIf { it.ids.isNotEmpty() }?.bounds ?: page.locked.firstNotNullOfOrNull { lockRect(page, it) })?.let { padlockAt(it, 0f) }
+
+    private var padlockTap: (() -> Unit)? = null
+    private val lockFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2FFFFFF.toInt(); setShadowLayer(3f, 0f, 1f, 0x40000000) }
+    private val lockLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val lockBody = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun drawPadlock(c: Canvas, at: android.graphics.PointF, open: Boolean) {
+        val s = padlockSize
+        c.drawCircle(at.x, at.y, s, lockFill)
+        val ink = if (open) 0xFF3B6CFF.toInt() else 0xFF59636F.toInt()
+        lockLine.color = ink; lockBody.color = ink; lockLine.strokeWidth = s * 0.15f
+        c.drawRoundRect(at.x - s * 0.40f, at.y - s * 0.06f, at.x + s * 0.40f, at.y + s * 0.52f, s * 0.13f, s * 0.13f, lockBody)
+        // The shackle; on an open lock it is swung up and free on one side.
+        val top = at.y - s * 0.56f; val w = s * 0.24f
+        val p = Path().apply {
+            moveTo(at.x - w, at.y - s * 0.04f); lineTo(at.x - w, top + w)
+            arcTo(RectF(at.x - w, top, at.x + w, top + 2 * w), 180f, if (open) 150f else 180f)
+            if (!open) lineTo(at.x + w, at.y - s * 0.04f)
+        }
+        c.drawPath(p, lockLine)
+    }
+
+    private fun drawPadlocks(c: Canvas) {
+        if (!continuous || strip.isEmpty()) page.locked.forEach { l -> lockRect(page, l)?.let { drawPadlock(c, padlockAt(it, 0f), false) } }
+        else for (i in strip.indices) {
+            val p = sheet(i); if (p.locked.isEmpty()) continue
+            val dy = rel(i)
+            if (toViewY(dy + p.height) < 0 || toViewY(dy) > height) continue
+            p.locked.forEach { l -> lockRect(p, l)?.let { drawPadlock(c, padlockAt(it, dy), false) } }
+        }
+        selection?.takeIf { it.ids.isNotEmpty() && mode == Mode.IDLE }?.let { drawPadlock(c, padlockAt(it.bounds, 0f), true) }
     }
 
     fun hasSelection() = selection != null
