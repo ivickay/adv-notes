@@ -115,13 +115,13 @@ enum class Part(private val en: String, internal val draw: Pen.() -> Unit) {
         }
         fun transformer() {
             for (s in intArrayOf(-1, 1)) {
-                val m = if (s < 0) 'S' else 'E'
-                for (y in intArrayOf(-20, 20)) if (s < 0) line(-40, y, -10, y, mark = m) else line(10, y, 40, y, mark = m)
+                // The leads leave each coil at its top and bottom.
+                line(20 * s, -20, 20 * s, -40, mark = 'E'); line(20 * s, 20, 20 * s, 40, mark = 'E')
                 val p = ArrayList<Float>()
-                for (k in 0 until 4) arcPoints(10f * s, -15f + 10 * k, 5f, -90, if (s < 0) 90 else -270, 8).forEach { p += it }
+                for (k in 0 until 4) arcPoints(20f * s, -15f + 10 * k, 5f, -90, if (s < 0) 90 else -270, 8).forEach { p += it }
                 add(p.toFloatArray(), '-')
             }
-            line(-2, -20, -2, 20); line(2, -20, 2, 20)
+            line(-4, -20, -4, 20); line(4, -20, 4, 20)
         }
         fun transistor() {
             line(-40, 0, -8, 0, mark = 'S'); line(-8, -14, -8, 14); circle(26, 4, 0)
