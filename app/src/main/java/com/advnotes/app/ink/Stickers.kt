@@ -318,5 +318,10 @@ object StickerBook {
         set(state.value + m)
         return Stickers.MINE + m.id
     }
+    /** Adds the ones in [json] (a copy of the file) that aren't here. */
+    fun merge(json: String) {
+        val more = runCatching { AppJson.decodeFromString(ser, json) }.getOrDefault(emptyList())
+        set(state.value + more.filter { m -> state.value.none { it.id == m.id } })
+    }
     fun remove(id: String) = set(state.value.filter { it.id != id })
 }

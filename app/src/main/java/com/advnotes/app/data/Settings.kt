@@ -205,6 +205,9 @@ class SettingsStore(context: Context) {
         myPalettes = prefs.getString("myPalettes", null) ?: "",
     )
 
+    /** Reads everything again, after it was changed underneath (a restore). */
+    fun reload() { _state.value = read() }
+
     fun update(block: (AppSettings) -> AppSettings) {
         val s = block(_state.value)
         prefs.edit()

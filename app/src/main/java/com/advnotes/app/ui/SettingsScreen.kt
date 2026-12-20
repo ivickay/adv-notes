@@ -629,10 +629,12 @@ private fun DriveSection() {
     val scope = rememberCoroutineScope()
     val connect = rememberDriveAuthLauncher { ok -> if (ok) scope.launch { app.drive.sync() } }
 
-    Section(tr("Google Drive backup & sync")) {
+    val progress by app.drive.progress.collectAsState()
+    var asking by remember { mutableStateOf(false) }
+    Section(tr("Google Drive backup")) {
         if (s.driveAccount == null) {
             Text(
-                tr("Back up notebooks to an “Adv Notes” folder in your Google Drive and keep them in sync across devices. ") +
+                tr("Back up all your notebooks, with their folders, stickers, colours and settings, to an “Adv Notes backup” folder in your Google Drive, and bring them back on a new tablet. ") +
                     tr("The app can only see files it creates."),
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -642,26 +644,36 @@ private fun DriveSection() {
             Text(tr("Connected: {0}", s.driveAccount))
             Text(
                 when (val st = status) {
-                    SyncStatus.Idle -> "Not synced yet in this session"
-                    SyncStatus.Running -> "Syncing…"
-                    is SyncStatus.Done -> "Last sync ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(st.at))} — ${st.summary}"
-                    is SyncStatus.Error -> "Error: ${st.message}"
-                    SyncStatus.NeedsSignIn -> "Permission needed — tap Reconnect"
+                    SyncStatus.Idle -> tr("Not backed up yet since the app was opened")
+                    SyncStatus.Running -> progress?.let { (d, t) -> tr("Working… {0} of {1}", d, t) } ?: tr("Checking what has changed…")
+                    is SyncStatus.Done -> tr("Last backup {0}: {1}", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(st.at)), st.summary)
+                    is SyncStatus.Error -> tr("Error: {0}", st.message)
+                    SyncStatus.NeedsSignIn -> tr("Permission needed – tap Reconnect")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (status is SyncStatus.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SwitchRow(tr("Sync automatically"), tr("Hourly in the background and after you close a notebook."), s.autoSync) { v ->
+            progress?.let { (d, t) -> if (t > 0) androidx.compose.material3.LinearProgressIndicator(progress = { d / t.toFloat() }, Modifier.fillMaxWidth()) }
+            SwitchRow(tr("Back up automatically"), tr("Every hour in the background, and when you close a notebook. Only what changed goes up."), s.autoSync) { v ->
                 app.settings.update { it.copy(autoSync = v) }
                 SyncWorker.schedule(ctx, v)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = status != SyncStatus.Running, onClick = { scope.launch { app.drive.sync() } }) { Text(tr("Sync now")) }
+                Button(enabled = status != SyncStatus.Running, onClick = { scope.launch { app.drive.sync() } }) { Text(tr("Back up now")) }
+                OutlinedButton(enabled = status != SyncStatus.Running, onClick = { asking = true }) { Text(tr("Restore…")) }
                 if (status == SyncStatus.NeedsSignIn) OutlinedButton(onClick = connect) { Text(tr("Reconnect")) }
                 TextButton(onClick = { scope.launch { app.drive.disconnect() } }) { Text(tr("Disconnect")) }
             }
+            Text(tr("Nothing on this tablet is ever deleted by a backup. Notebooks you delete keep their copy on Drive for 30 more days."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    if (asking) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text(tr("Restore from Google Drive?")) },
+        text = { Text(tr("This brings back every notebook in your backup that isn't on this tablet, with its PDFs and pictures, and your folders, stickers, colours and settings. Notebooks already here stay as they are.")) },
+        confirmButton = { TextButton(onClick = { asking = false; scope.launch { app.drive.restore() } }) { Text(tr("Restore")) } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(tr("Cancel")) } },
+    )
 }
 
 @Composable

@@ -167,7 +167,7 @@ fun LibraryScreen(
     }
     LaunchedEffect(sync) {
         when (val s = sync) {
-            is SyncStatus.Error -> snackbar.showSnackbar("Sync failed: ${s.message}")
+            is SyncStatus.Error -> snackbar.showSnackbar(tr("Backup failed: {0}", s.message))
             SyncStatus.NeedsSignIn -> {
                 val r = snackbar.showSnackbar("Google Drive needs permission again", actionLabel = "Reconnect")
                 if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) driveAuth()
@@ -268,7 +268,7 @@ fun LibraryScreen(
                             if (sync == SyncStatus.Running) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
                             else BarButton(
                                 when (sync) { is SyncStatus.Done -> L.CloudOk; is SyncStatus.Error, SyncStatus.NeedsSignIn -> L.CloudOff; else -> L.CloudSync },
-                                when (sync) { is SyncStatus.Done -> tr("Synced"); is SyncStatus.Error, SyncStatus.NeedsSignIn -> tr("Sync problem"); else -> tr("Sync now") },
+                                when (sync) { is SyncStatus.Done -> tr("Backed up"); is SyncStatus.Error, SyncStatus.NeedsSignIn -> tr("Backup problem"); else -> tr("Back up now") },
                             ) { scope.launch { app.drive.sync() } }
                         }
                         BarButton(if (rows) L.Tiles else L.ListRows, if (rows) tr("Show as pictures") else tr("Show as a list")) { app.settings.update { it.copy(listView = !it.listView) } }

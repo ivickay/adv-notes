@@ -162,23 +162,23 @@ internal fun BoxScope.MoreHints(scroll: ScrollState, vertical: Boolean) {
 
 // ---- My tools ------------------------------------------------------------------------------
 
-/** A pen seen from the side in its own colour, the tip pointing at the page. */
+/**
+ * A saved pen: the same line icon as in the toolbar, over a short stroke in the pen's own colour and about its
+ * thickness, so two pens that differ only in width still look different.
+ */
 @Composable
-private fun PenPicture(color: Int, highlighter: Boolean, mirror: Boolean = false) {
-    val c = Color(color or 0xFF000000.toInt())
-    val edge = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.size(38.dp, 18.dp).graphicsLayer { if (mirror) scaleX = -1f }) {
-        val h = size.height; val body = size.width * 0.55f; val neck = size.width * 0.72f
-        drawRect(c, size = Size(body, h))
-        drawRect(Color(0xFF9AA0A6), topLeft = Offset(body, h * 0.08f), size = Size(neck - body, h * 0.84f))
-        val tip = Path().apply {
-            moveTo(neck, h * 0.2f)
-            if (highlighter) { lineTo(size.width * 0.95f, h * 0.25f); lineTo(size.width, h * 0.75f) } else lineTo(size.width, h / 2)
-            lineTo(neck, h * 0.8f); close()
+private fun PenPicture(color: Int, width: Float, highlighter: Boolean) {
+    val c = Color(color)
+    val cs = MaterialTheme.colorScheme
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(if (highlighter) BarItem.HIGHLIGHTER.icon else BarItem.PEN.icon, null, Modifier.size(20.dp), tint = cs.onSurface)
+        Canvas(Modifier.padding(top = 3.dp).size(20.dp, 7.dp)) {
+            val t = (if (highlighter) 3.5f + width / 8f else 1.6f + width * 0.55f).coerceIn(1.6f, 6.5f).dp.toPx()
+            val y = size.height / 2
+            // A thin edge keeps a dark ink visible on a dark bar, and a light one on a light bar.
+            drawLine(cs.onSurface.copy(alpha = 0.3f), Offset(t / 2, y), Offset(size.width - t / 2, y), t + 1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(c, Offset(t / 2, y), Offset(size.width - t / 2, y), t, cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }
-        drawPath(tip, c)
-        // A white or very light pen still needs an outline.
-        drawRect(edge, size = Size(body, h), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx() * 0.6f))
     }
 }
 
@@ -196,13 +196,13 @@ private fun SavedToolPicture(t: SavedTool, mirror: Boolean = false) {
     val s = t.state
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when {
-            s != null && s.tool == Tool.PEN -> PenPicture(s.penColor, highlighter = false, mirror)
-            s != null && s.tool == Tool.HIGHLIGHTER -> PenPicture(s.hlColor, highlighter = true, mirror)
+            s != null && s.tool == Tool.PEN -> PenPicture(s.penColor, s.penWidth, highlighter = false)
+            s != null && s.tool == Tool.HIGHLIGHTER -> PenPicture(s.hlColor, s.hlWidth, highlighter = true)
             s != null && s.tool == Tool.STICKER -> StickerPicture(s.sticker, 34.dp, MaterialTheme.colorScheme.onSurface, s.stickerTurn, s.stickerFlip)
             else -> Icon(bar.icon, null, Modifier.size(22.dp),
                 tint = if (s != null && s.tool in listOf(Tool.LINE, Tool.SHAPE, Tool.TEXT)) Color(s.penColor) else MaterialTheme.colorScheme.onSurface)
         }
-        val label = s?.let(::sizeLabel).orEmpty()
+        val label = s?.takeIf { it.tool != Tool.PEN && it.tool != Tool.HIGHLIGHTER }?.let(::sizeLabel).orEmpty()
         if (label.isNotEmpty()) Text(label, fontSize = 9.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

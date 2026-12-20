@@ -17,7 +17,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val app = applicationContext as AdvNotesApp
         app.repo.refresh(); app.repo.purgeTrash()
-        return when (app.drive.sync()) {
+        // Android stops a job after ten minutes: a big first backup goes in turns.
+        val r = app.drive.sync(budgetMs = 8 * 60_000L)
+        if (r is SyncStatus.Done && app.drive.unfinished) syncSoon(applicationContext)
+        return when (r) {
             is SyncStatus.Error -> if (runAttemptCount < 3) Result.retry() else Result.failure()
             else -> Result.success()
         }

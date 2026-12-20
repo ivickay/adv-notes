@@ -63,6 +63,10 @@ object CustomColors {
         while (list.size > MAX) list.removeAt(list.size - 1)
         save()
     }
+    fun reload() {
+        val l = runCatching { prefs.getString("list", "")!!.split(',').filter { it.isNotBlank() }.map { it.toLong(16).toInt() } }.getOrDefault(emptyList())
+        list.clear(); list.addAll(l)
+    }
     fun remove(color: Int) { list.remove(color); save() }
     private fun save() {
         prefs.edit().putString("list", list.joinToString(",") { Integer.toHexString(it) }).apply()

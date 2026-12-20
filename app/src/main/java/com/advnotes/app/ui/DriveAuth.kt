@@ -36,8 +36,13 @@ fun rememberDriveAuthLauncher(onResult: (Boolean) -> Unit): () -> Unit {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         val r = if (res.resultCode == Activity.RESULT_OK) runCatching {
             Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(res.data)
-        }.getOrNull() else null
-        if (r?.accessToken != null) granted(r) else onResult(false)
+        } else null
+        if (r?.getOrNull()?.accessToken != null) granted(r.getOrThrow()) else {
+            // Saying nothing here was the worst of it: Google refuses an app it wasn't told about without a word.
+            val why = r?.exceptionOrNull()?.message ?: if (res.resultCode == Activity.RESULT_CANCELED) tr("Google didn't let this app in. If you picked an account, the app's sign-in may not be set up in Google Cloud yet.") else null
+            if (why != null) Toast.makeText(ctx, tr("Google sign-in failed: {0}", why), Toast.LENGTH_LONG).show()
+            onResult(false)
+        }
     }
 
     return {
