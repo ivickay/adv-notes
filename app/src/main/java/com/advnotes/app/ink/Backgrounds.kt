@@ -61,6 +61,12 @@ object Backgrounds {
         return other
     }
 
+    /** Waits until the picture for [width] is there, asking for it if need be. */
+    suspend fun await(notebookId: String, bg: PageBackground, width: Int) {
+        val tier = TIERS.firstOrNull { it >= width } ?: RENDER_WIDTH
+        while (cacheFor(tier).get(key(notebookId, bg) + "@$tier") == null) { get(notebookId, bg, width) {}; kotlinx.coroutines.delay(12) }
+    }
+
     private fun request(notebookId: String, bg: PageBackground, tier: Int, onReady: () -> Unit) {
         val k = key(notebookId, bg) + "@$tier"
         // Rendered a moment ago and gone already: there is no room for it now, so don't go round in circles.

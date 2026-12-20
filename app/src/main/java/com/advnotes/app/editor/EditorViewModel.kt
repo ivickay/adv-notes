@@ -20,12 +20,14 @@ import com.advnotes.app.model.PAGE_WIDTH
 import com.advnotes.app.model.Page
 import com.advnotes.app.model.PaperStyle
 import com.advnotes.app.model.TextBox
+import com.advnotes.app.model.source
 import com.advnotes.app.sync.SyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +85,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var saveJob: Job? = null
     private var dirty = false
 
+    private var opening: String? = null
+
+    /** Waits until the notebook is read and the pictures on the page it opens on are there, not longer than a moment for those. */
+    suspend fun awaitReady(width: Int) {
+        val s = _ui.first { it.notebook != null }
+        val nb = s.notebook ?: return
+        kotlinx.coroutines.withTimeoutOrNull(350) {
+            for (p in nb.pages.drop(s.pageIndex).take(2)) {
+                p.background?.let { com.advnotes.app.ink.Backgrounds.await(nb.id, it, width) }
+                for (im in p.images.take(6)) com.advnotes.app.ink.Backgrounds.await(nb.id, im.source, (im.w / PAGE_WIDTH * width).toInt())
+            }
+        }
+    }
+
     fun open(id: String) {
         _ui.value.notebook?.takeIf { it.id == id }?.let { nb ->
             // Already open in a tab: a link may have asked for another page since.
@@ -90,8 +106,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (i >= 0 && i != _ui.value.pageIndex) goTo(i)
             return
         }
+        if (opening == id) return
+        opening = id
         viewModelScope.launch {
-            val nb = a.repo.load(id) ?: return@launch
+            val nb = a.repo.load(id)
+            opening = null
+            if (nb == null) return@launch
             val savedId = lastPagePrefs.getString(id, null)
             val start = nb.pages.indexOfFirst { it.id == savedId }.takeIf { it >= 0 } ?: 0
             _ui.value = EditorUi(nb, start)

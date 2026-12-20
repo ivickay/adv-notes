@@ -473,6 +473,35 @@ class UiSnapshots {
         app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean") }
     }
 
+    /** Changing tabs goes from one page straight to the next: never another size, never a page without its notebook. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tabsChangeInOneStep() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT") }
+        val ids = runBlocking { listOf("A", "B", "C").map { t ->
+            app.repo.save(Notebook(title = t, paper = PaperStyle.GRID, pages = List(3) { com.advnotes.app.model.Page(strokes = com.advnotes.app.ink.Stickers.make("LAMP", 80f, -0x1000000, 3f).map { s -> s.translated(300f, 300f) }) })).id } }
+        rule.waitForIdle(); rule.onNodeWithText("A").performClick(); settle()
+        // One tab was opened before, the other one never: it is only in the bar.
+        rule.runOnUiThread { app.workspace.open(ids[1]) }; settle()
+        rule.runOnUiThread { app.workspace.tabs.add(ids[2]) }; settle()
+        val seen = LinkedHashSet<String>()
+        fun look(v: android.view.View) {
+            if (v is com.advnotes.app.ink.InkCanvasView && v.isShown) seen += "${v.width}x${v.height} ${if (v.page.strokes.isEmpty()) "nothing" else "page"}"
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) look(v.getChildAt(i))
+        }
+        val root = rule.activity.window.decorView
+        rule.runOnUiThread { root.viewTreeObserver.addOnPreDrawListener { look(root); true } }
+        for (id in listOf(ids[0], ids[2], ids[1], ids[0])) {
+            rule.runOnUiThread { app.workspace.show(id) }; settle()
+            assertEquals(setOf(id), app.workspace.panes.keys.toSet())
+        }
+        // Back to a tab before the one asked for was ready.
+        rule.runOnUiThread { app.workspace.show(ids[1]) }; rule.waitForIdle(); rule.runOnUiThread { app.workspace.show(ids[0]) }; settle()
+        assertTrue(app.workspace.panes[ids[0]]!!.canvases[0] != null)
+        assertEquals("$seen", 1, seen.size)
+        app.settings.update { it.copy(toolbarDock = "TOP") }
+    }
+
     /** Every theme's scenery behind a page, its tabs and the home screen. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun scenery() {

@@ -266,8 +266,22 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     }
     if (!started || ws.first == null) return
     val settings by app.settings.state.collectAsState()
-    val first = ws.first ?: return
-    val second = ws.second
+    // What is asked for, and what is on screen: a notebook comes to the front only once it can be drawn, so changing
+    // tabs is one step from page to page with nothing in between.
+    val asked = listOfNotNull(ws.first, ws.second).distinct()
+    var front by remember { mutableStateOf<Map<String, PaneHandle>>(emptyMap()) }
+    val handles = asked.associateWith { id -> key(id) { val vm: EditorViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "editor-$id"); 
+        // One that is still on screen keeps its handle, also when its tab is picked again before the other one was ready.
+        front[id]?.takeIf { it.vm === vm } ?: remember(vm) { PaneHandle(vm, arrayOfNulls(2)) } } }
+    LaunchedEffect(asked) {
+        handles.forEach { (id, h) -> h.vm.open(id) }
+        val width = front.values.firstNotNullOfOrNull { it.canvases[0] }?.let { (it.viewScale * PAGE_WIDTH).toInt() }
+        if (width != null) kotlinx.coroutines.withTimeoutOrNull(1500) { handles.values.forEach { it.vm.awaitReady(width) } }
+        front = handles
+    }
+    val shownHandles = if (front.isEmpty() || front.keys.toList() == asked) handles else front
+    val first = shownHandles.keys.first()
+    val second = shownHandles.keys.drop(1).firstOrNull()
     val split = second != null
     val density = LocalDensity.current
 
@@ -281,10 +295,11 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     var area by remember { mutableStateOf(Rect.Zero) }   // where the notebooks are, in window px
     var barAt by remember { mutableStateOf<Offset?>(null) }   // the toolbar, while it is carried to another edge
     var barHidden by rememberSaveable { mutableStateOf(false) }
+    val lastFrame = remember { arrayOf(Rect.Zero) }
     val dock = runCatching { Dock.valueOf(settings.toolbarDock) }.getOrDefault(Dock.TOP)
-    val handle = ws.panes[ws.focused]
+    val handle = shownHandles[ws.focused] ?: shownHandles.values.first()
     // One set of bars around the page; they work on the notebook touched last.
-    val rail: @Composable () -> Unit = { if (handle != null) EditorRail(handle, dock, area, settings.aiEnabled) { barAt = it } }
+    val rail: @Composable () -> Unit = { EditorRail(handle, dock, area, settings.aiEnabled) { barAt = it } }
     val leave = { ws.panes.values.forEach { it.vm.onLeave() }; onLibrary() }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -293,7 +308,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
             val titles = remember(notebooks) { notebooks.associate { it.id to it.title } }
             val open = ws.tabs.toList()
             val others = remember(notebooks, open) { notebooks.asSequence().filter { it.trashedAt == null && it.id !in open }.take(40).map { it.id to it.title }.toList() }
-            if (handle != null && (tabbed || !barHidden)) EditorTopBar(handle, settings, !barHidden, onBack = leave, onHide = { barHidden = true }, onSettings = onSettings) {
+            if (tabbed || !barHidden) EditorTopBar(handle, settings, !barHidden, onBack = leave, onHide = { barHidden = true }, onSettings = onSettings) {
                 if (tabbed) TabStrip(ws, titles, area, if (dock == Dock.TOP) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
                     others = others,
                     onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
@@ -317,7 +332,7 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                                         }
                                     },
                             ) {
-                                EditorScreen(id, onBack = leave, onSettings = onSettings,
+                                EditorScreen(id, shownHandles.getValue(id), onBack = leave, onSettings = onSettings,
                                     onOpenNotebook = { to -> ws.open(to); ws.panes[to]?.vm?.open(to) }, ws = ws, split = split)
                                 if (isFocused) Box(Modifier.fillMaxSize().border(2.5.dp, MaterialTheme.colorScheme.primary))
                             }
@@ -344,8 +359,10 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
                     }
                 }
 
-                if (settings.showMyTools && handle != null) {
-                    val frame = if (!split) handle.frame else area
+                if (settings.showMyTools) {
+                    // A notebook just brought to the front hasn't been measured yet: it goes where the last one was.
+                    if (handle.frame.width > 1f) lastFrame[0] = handle.frame
+                    val frame = if (split) area else if (handle.frame.width > 1f) handle.frame else lastFrame[0]
                     if (frame.width > 1f && frame.height > 1f) FloatingTools(handle, frame.translate(-area.left, -area.top), settings)
                 }
 
@@ -418,7 +435,7 @@ private fun EditorTopBar(
         content()
         if (full) {
             if (arrows) BarButton(L.KeyboardArrowLeft, tr("Previous page"), enabled = ui.pageIndex > 0) { vm.goTo(ui.pageIndex - 1) }
-Text("${ui.pageIndex + 1}/${nb?.pages?.size ?: 1}",
+Text(if (nb == null) "  /  " else "${ui.pageIndex + 1}/${nb.pages.size}",
                 Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(11.dp)).background(if (h.showPages) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
                     .clickable { h.showPages = !h.showPages }.semantics { contentDescription = tr("Page list") }.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelLarge, color = if (h.showPages) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)

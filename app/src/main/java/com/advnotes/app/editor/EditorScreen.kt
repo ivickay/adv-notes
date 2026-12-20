@@ -149,11 +149,11 @@ private data class HwRequest(val strokes: List<com.advnotes.app.model.Stroke>, v
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
-    notebookId: String, onBack: () -> Unit, onSettings: () -> Unit, onOpenNotebook: (String) -> Unit, ws: Workspace,
+    notebookId: String, handle: PaneHandle, onBack: () -> Unit, onSettings: () -> Unit, onOpenNotebook: (String) -> Unit, ws: Workspace,
     /** One of two notebooks on screen. The bars around the page belong to the workspace either way. */
     split: Boolean,
 ) {
-    val vm: EditorViewModel = viewModel(key = "editor-$notebookId")
+    val vm = handle.vm
     val app = AdvNotesApp.instance
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     val ui by vm.ui.collectAsState()
@@ -204,8 +204,7 @@ fun EditorScreen(
     }
     var graphReq by remember { mutableStateOf<Pair<Bitmap, RectF>?>(null) }
     var linkAt by remember { mutableStateOf<RectF?>(null) }
-    val canvases = remember { arrayOfNulls<InkCanvasView>(2) }
-    val handle = remember(vm) { PaneHandle(vm, canvases) }
+    val canvases = handle.canvases
     DisposableEffect(handle) {
         ws.panes[notebookId] = handle
         onDispose { if (ws.panes[notebookId] === handle) ws.panes.remove(notebookId) }
@@ -483,10 +482,10 @@ fun EditorScreen(
                         },
                         onRelease = { v -> if (v.continuous) vm.savedDocY = v.docY; if (canvases[slot] === v) canvases[slot] = null; if (canvas === v) canvas = canvases[0] },
                         update = { v ->
+                            v.themeDeskColor = deskColor; v.scenery = scenery; v.empty = nb == null
                             if (nb != null && slotPage != null) {
                                 val pageChanged = v.tag != slotPage.id
                                 v.notebookId = nb.id
-                                v.themeDeskColor = deskColor; v.scenery = scenery
                                 v.paperStyle = nb.paper
                                 v.paperColor = nb.paperColor
                                 v.continuous = nav == "VERTICAL"

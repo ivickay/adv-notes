@@ -573,6 +573,9 @@ class InkCanvasView(context: Context) : View(context) {
     var scenery: com.advnotes.app.ui.AppTheme? = null
         set(value) { if (field !== value) { field = value; backdrop = null; layerDirty = true; invalidate() } }
     private var backdrop: Bitmap? = null
+    /** The notebook is still being read: only what lies behind the pages is drawn. */
+    var empty = false
+        set(value) { if (field != value) { field = value; layerDirty = true; invalidate() } }
     private fun backdrop(t: com.advnotes.app.ui.AppTheme): Bitmap? {
         // While a split is being dragged the picture only stretches along.
         backdrop?.let { if ((it.width == width && it.height == height) || resizing) return it }
@@ -809,6 +812,7 @@ class InkCanvasView(context: Context) : View(context) {
         val back = scenery?.let { backdrop(it) }
         if (back == null) c.drawColor(deskColor) else if (back.width == width && back.height == height) c.drawBitmap(back, 0f, 0f, null)
         else c.drawBitmap(back, null, android.graphics.Rect(0, 0, width, height), null)
+        if (empty) return
         if (continuous) {
             var i = at - 1
             sheetsShown = 1
