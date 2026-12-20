@@ -41,8 +41,11 @@ import com.advnotes.app.timetable.Timetable
 
 /** A short name for a page: its top text line, else the first line the AI read, else "Page n". */
 fun pageTitle(p: Page, index: Int): String {
-    val typed = p.texts.minByOrNull { it.y }?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-    val read = SearchIndex.textFor(p.id)?.lineSequence()?.firstOrNull { it.isNotBlank() && !it.startsWith("[") }?.trim()
+    return pageTitle(p.id, p.texts.minByOrNull { it.y }?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(), index)
+}
+
+private fun pageTitle(id: String, typed: String?, index: Int): String {
+    val read = SearchIndex.textFor(id)?.lineSequence()?.firstOrNull { it.isNotBlank() && !it.startsWith("[") }?.trim()
     return (typed ?: read)?.take(48) ?: tr("Page {0}", index + 1)
 }
 
@@ -55,11 +58,16 @@ data class Backlink(val from: LinkTarget, val link: PageLink)
 /** Lasso → "Link to page…": pick a notebook, then a page. */
 @Composable
 fun LinkPickerDialog(current: Notebook, onPick: (LinkTarget) -> Unit, onDismiss: () -> Unit) {
-    var books by remember { mutableStateOf<List<Notebook>?>(null) }
-    var book by remember { mutableStateOf<Notebook?>(current) }
+    /** A page's id, typed text and title. */
+    class Row3(val id: String, val text: String, val title: String)
+    class Book(val id: String, val title: String, val pages: List<Row3>)
+    val here = remember { Book(current.id, current.title, current.pages.mapIndexed { i, p -> Row3(p.id, p.texts.joinToString(" ") { it.text }, pageTitle(p, i)) }) }
+    var books by remember { mutableStateOf<List<Book>?>(null) }
+    var book by remember { mutableStateOf<Book?>(here) }
     var filter by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        books = listOf(current) + AdvNotesApp.instance.repo.loadAll().filter { it.trashedAt == null && it.id != current.id }.sortedByDescending { it.updatedAt }
+        books = listOf(here) + AdvNotesApp.instance.repo.outlines(make = true).filter { it.first.id != current.id }
+            .map { (nb, o) -> Book(nb.id, nb.title, o.pages.mapIndexed { i, p -> Row3(p.id, p.text, pageTitle(p.id, p.top, i)) }) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -74,8 +82,8 @@ fun LinkPickerDialog(current: Notebook, onPick: (LinkTarget) -> Unit, onDismiss:
                         Text(nb.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().clickable { book = nb; filter = "" }.padding(vertical = 12.dp))
                     } else {
-                        val pages = b.pages.mapIndexed { i, p -> Triple(i, p, pageTitle(p, i)) }
-                            .filter { (_, p, t) -> f.isEmpty() || Timetable.fold(t).contains(f) || Timetable.fold(p.texts.joinToString(" ") { it.text }).contains(f) ||
+                        val pages = b.pages.mapIndexed { i, p -> Triple(i, p, p.title) }
+                            .filter { (_, p, t) -> f.isEmpty() || Timetable.fold(t).contains(f) || Timetable.fold(p.text).contains(f) ||
                                 Timetable.fold(SearchIndex.textFor(p.id).orEmpty()).contains(f) }
                         items(pages, key = { it.second.id }) { (i, p, t) ->
                             Row(Modifier.fillMaxWidth().clickable { onPick(LinkTarget(b.id, b.title, p.id, i, t)) }.padding(vertical = 12.dp)) {
@@ -94,11 +102,10 @@ fun LinkPickerDialog(current: Notebook, onPick: (LinkTarget) -> Unit, onDismiss:
 
 /** Pages anywhere that link to [pageId]; [live] is the open notebook (its unsaved state counts). */
 suspend fun backlinks(pageId: String, live: Notebook): List<Backlink> {
-    val all = listOf(live) + AdvNotesApp.instance.repo.loadAll().filter { it.trashedAt == null && it.id != live.id }
-    return all.flatMap { nb ->
-        nb.pages.withIndex().flatMap { (i, p) ->
-            p.links.filter { it.pageId == pageId }.map { Backlink(LinkTarget(nb.id, nb.title, p.id, i, pageTitle(p, i)), it) }
-        }
+    val own = live.pages.withIndex().flatMap { (i, p) -> p.links.filter { it.pageId == pageId }.map { Backlink(LinkTarget(live.id, live.title, p.id, i, pageTitle(p, i)), it) } }
+    // This runs on every page turned and every save: never read the notebooks themselves here.
+    return own + AdvNotesApp.instance.repo.outlines(make = false).filter { it.first.id != live.id }.flatMap { (nb, o) ->
+        o.pages.withIndex().flatMap { (i, p) -> p.links.filter { it.pageId == pageId }.map { Backlink(LinkTarget(nb.id, nb.title, p.id, i, pageTitle(p.id, p.top, i)), it) } }
     }
 }
 

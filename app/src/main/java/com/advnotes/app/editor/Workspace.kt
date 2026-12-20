@@ -289,9 +289,12 @@ fun WorkspaceScreen(openId: String, onLibrary: () -> Unit, onSettings: () -> Uni
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
             val tabbed = ws.tabs.size > 1
+            val titles = remember(notebooks) { notebooks.associate { it.id to it.title } }
+            val open = ws.tabs.toList()
+            val others = remember(notebooks, open) { notebooks.asSequence().filter { it.trashedAt == null && it.id !in open }.take(40).map { it.id to it.title }.toList() }
             if (handle != null && (tabbed || !barHidden)) EditorTopBar(handle, settings, !barHidden, onBack = leave, onHide = { barHidden = true }, onSettings = onSettings) {
-                if (tabbed) TabStrip(ws, notebooks.associate { it.id to it.title }, area,
-                    others = notebooks.filter { it.trashedAt == null && it.id !in ws.tabs }.map { it.id to it.title },
+                if (tabbed) TabStrip(ws, titles, area,
+                    others = others,
                     onClose = { id -> ws.panes[id]?.vm?.onLeave(); if (!ws.close(id)) onLibrary() })
                 else NotebookTitle(handle)
             }

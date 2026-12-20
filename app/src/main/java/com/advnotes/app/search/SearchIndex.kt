@@ -77,10 +77,9 @@ object SearchIndex {
     }
 
     suspend fun counts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        val nbs = app.repo.loadAll().filter { it.trashedAt == null }
-        val pages = nbs.flatMap { it.pages }.filter { needsReading(it) }
+        val pages = app.repo.outlines(make = true).flatMap { it.second.pages }.filter { it.hash != null }
         val e = lock.withLock { entries() }
-        pages.count { e[it.id]?.hash == fingerprint(it) } to pages.size
+        pages.count { e[it.id]?.hash == it.hash } to pages.size
     }
 
     suspend fun clear() = lock.withLock { cache = mutableMapOf(); withContext(Dispatchers.IO) { file.delete() } }
@@ -93,17 +92,21 @@ object SearchIndex {
     /** Reads up to [limit] changed pages with the AI. Returns how many were read. */
     suspend fun indexChanged(limit: Int = 60): Int {
         if (!app.settings.state.value.searchIndex || !app.settings.state.value.aiEnabled) return 0
-        val nbs = withContext(Dispatchers.IO) { app.repo.loadAll() }.filter { it.trashedAt == null }.sortedByDescending { it.updatedAt }
+        val nbs = app.repo.outlines(make = true)
         val e0 = lock.withLock { entries() }
-        val todo = nbs.flatMap { nb -> nb.pages.filter { needsReading(it) && e0[it.id]?.hash != fingerprint(it) }.map { nb to it } }.take(limit)
+        val todo = nbs.flatMap { (nb, o) -> o.pages.filter { it.hash != null && e0[it.id]?.hash != it.hash }.map { nb.id to it.id } }.take(limit)
         // Forget pages that no longer exist.
-        val alive = nbs.flatMap { nb -> nb.pages.map { it.id } }.toHashSet()
+        val alive = nbs.flatMap { it.second.pages.map { p -> p.id } }.toHashSet()
         lock.withLock { if (entries().keys.retainAll(alive)) withContext(Dispatchers.IO) { persist() } }
         if (todo.isEmpty()) { _status.value = Status.Idle; return 0 }
         val ai = app.ai()
         var done = 0
         try {
-            for ((nb, p) in todo) {
+            var open: Notebook? = null
+            for ((id, pageId) in todo) {
+                if (open?.id != id) open = app.repo.load(id)
+                val nb = open ?: continue
+                val p = nb.pages.firstOrNull { it.id == pageId } ?: continue
                 _status.value = Status.Running(done, todo.size)
                 val img = withContext(Dispatchers.Default) { com.advnotes.app.ink.PageRender.jpeg(nb, p) }
                 val text = ai.complete(VisionRequest("You transcribe notebook pages for a search index.", PROMPT, img)) {}.trim()
@@ -132,12 +135,12 @@ object SearchIndex {
     suspend fun search(query: String, max: Int = 50): List<Hit> = withContext(Dispatchers.Default) {
         val q = Timetable.fold(query)
         if (q.length < 2) return@withContext emptyList()
-        val nbs = app.repo.loadAll().filter { it.trashedAt == null }.sortedByDescending { it.updatedAt }
+        val nbs = app.repo.outlines(make = true)
         val e = lock.withLock { HashMap(entries()) }
         val out = ArrayList<Hit>()
-        for (nb in nbs) for ((i, p) in nb.pages.withIndex()) {
+        for ((nb, o) in nbs) for ((i, p) in o.pages.withIndex()) {
             if (out.size >= max) return@withContext out
-            val typed = p.texts.joinToString("\n") { it.text }
+            val typed = p.text
             // Folding keeps the length of plain letters, so an index into the folded text is close enough for the snippet.
             val ft = Timetable.fold(typed).indexOf(q)
             if (ft >= 0) { out += Hit(nb.id, nb.title, i, p.id, snippet(typed, ft, q.length), false); continue }

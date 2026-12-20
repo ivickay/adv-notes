@@ -7,6 +7,8 @@ import com.advnotes.app.model.TRASH_MILLIS
 import com.advnotes.app.model.summary
 import com.advnotes.app.model.assetNames
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -145,7 +147,7 @@ class NotebookRepository(context: Context) {
     // Notebooks are streamed to and from their files: building the whole JSON as one string first
     // took several times the notebook's size in memory on every save.
     @OptIn(ExperimentalSerializationApi::class)
-    private fun read(f: File): Notebook = f.inputStream().buffered(1 shl 16).use { AppJson.decodeFromStream(Notebook.serializer(), it) }
+    private fun read(f: File): Notebook = f.also { reads++ }.inputStream().buffered(1 shl 16).use { AppJson.decodeFromStream(Notebook.serializer(), it) }
 
     @OptIn(ExperimentalSerializationApi::class)
     private fun writeWhole(f: File, nb: Notebook) = f.outputStream().buffered(1 shl 16).use { AppJson.encodeToStream(Notebook.serializer(), nb, it) }
@@ -200,11 +202,65 @@ class NotebookRepository(context: Context) {
         if (!f.exists()) null else runCatching { read(f) }.getOrNull()
     }
 
-    suspend fun loadAll(): List<Notebook> = withContext(Dispatchers.IO) {
-        dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
-            runCatching { read(f) }.getOrNull()
+    // ---- outlines: what search and links need to know about every notebook ----
+
+    /** A page without its ink: typed [text], the [top] line of it, its links, and a fingerprint when there is something to read on it. */
+    @Serializable
+    class PageLine(val id: String, val top: String? = null, val text: String = "", val links: List<com.advnotes.app.model.PageLink> = emptyList(), val hash: String? = null)
+    @Serializable
+    class Outline(val modified: Long, val length: Long, val pages: List<PageLine>)
+
+    /**
+     * Kept in small files of their own. Looking for links to a page used to read all notebooks with all their ink,
+     * on every page turned and every save: with hundreds of notebooks that filled the memory and froze the app.
+     */
+    private val outlineDir = File(context.filesDir, "outlines").apply { mkdirs() }
+    private val outlines = ConcurrentHashMap<String, Outline>()
+    private fun fits(o: Outline, f: File) = o.modified == f.lastModified() && o.length == f.length()
+
+    private fun outlineOf(f: File, nb: Notebook): Outline = Outline(f.lastModified(), f.length(), nb.pages.map { p ->
+        PageLine(p.id, p.texts.minByOrNull { it.y }?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim(), p.texts.joinToString("\n") { it.text }, p.links,
+            if (com.advnotes.app.search.SearchIndex.needsReading(p)) com.advnotes.app.search.SearchIndex.fingerprint(p) else null)
+    }).also { o ->
+        outlines[nb.id] = o
+        runCatching {
+            val tmp = File.createTempFile("outline", null, outlineDir)
+            tmp.writeText(AppJson.encodeToString(Outline.serializer(), o))
+            if (!tmp.renameTo(File(outlineDir, f.name))) tmp.delete()
         }
     }
+
+    /** The outline of a notebook. One that has none yet is read in full once if [make], else this is null. */
+    private fun outline(id: String, make: Boolean): Outline? {
+        val f = file(id)
+        if (!f.exists()) return null
+        outlines[id]?.let { if (fits(it, f)) return it }
+        runCatching { AppJson.decodeFromString(Outline.serializer(), File(outlineDir, f.name).readText()) }.getOrNull()?.let { if (fits(it, f)) { outlines[id] = it; return it } }
+        return if (make) runCatching { outlineOf(f, read(f)) }.getOrNull() else null
+    }
+
+    /** Outlines of all notebooks not in the trash, last edited first. With [make] false only those that are ready. */
+    suspend fun outlines(make: Boolean): List<Pair<NotebookSummary, Outline>> = withContext(Dispatchers.IO) {
+        _summaries.value.filter { it.trashedAt == null }.mapNotNull { s -> ensureActive(); outline(s.id, make)?.let { s to it } }
+    }
+
+    /** Makes missing outlines one by one, unhurried and behind everything else. Where it is stopped it goes on next time. */
+    suspend fun prepareOutlines() {
+        val missing = withContext(Dispatchers.IO) { _summaries.value.filter { it.trashedAt == null && outline(it.id, make = false) == null } }
+        for (s in missing) {
+            withContext(slowly) { outline(s.id, make = true) }
+            kotlinx.coroutines.delay(15)
+        }
+    }
+    private val slowly by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "outlines").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+    }
+    private fun forgetOutline(id: String) { outlines.remove(id); File(outlineDir, "$id.json").delete() }
+
+    /** How many notebooks were read in full so far, for tests. */
+    @Volatile var reads = 0; private set
 
     suspend fun save(nb: Notebook, touch: Boolean = true): Notebook = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -222,6 +278,7 @@ class NotebookRepository(context: Context) {
             file(nb.id).delete(); tmp.renameTo(file(nb.id))
         }
         val s = remember(file(nb.id), nb).summary
+        outlineOf(file(nb.id), nb)
         persistIndex()
         _summaries.value = (_summaries.value.filter { it.id != nb.id } + s).sortedByDescending { it.updatedAt }
     }
@@ -244,6 +301,7 @@ class NotebookRepository(context: Context) {
         mutex.withLock {
             file(id).delete()
             assetDir(id).deleteRecursively()
+            forgetOutline(id)
             _summaries.value = _summaries.value.filter { it.id != id }
             infos.remove(file(id).name); persistIndex()
         }
@@ -257,6 +315,7 @@ class NotebookRepository(context: Context) {
         mutex.withLock {
             file(id).delete()
             assetDir(id).deleteRecursively()
+            forgetOutline(id)
             _summaries.value = _summaries.value.filter { it.id != id }
             infos.remove(file(id).name); persistIndex()
         }

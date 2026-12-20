@@ -163,6 +163,7 @@ fun LibraryScreen(
     LaunchedEffect(Unit) {
         app.repo.refresh()
         app.repo.purgeTrash()
+        launch { app.repo.prepareOutlines() }
         if (settings.autoSync) app.drive.sync()
     }
     LaunchedEffect(sync) {
