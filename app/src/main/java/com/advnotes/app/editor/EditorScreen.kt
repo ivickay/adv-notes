@@ -160,6 +160,7 @@ fun EditorScreen(
     val tool by vm.tool.collectAsState()
     val settings by app.settings.state.collectAsState()
     val aiLassos by vm.aiLassos.collectAsState()
+    val party by vm.party.collectAsState()
     // The AI lasso leaves the toolbar with the other AI features, so it can't stay selected.
     LaunchedEffect(settings.aiEnabled, tool.tool) { if (!settings.aiEnabled && tool.tool == Tool.AI_LASSO) vm.setTool(tool.copy(tool = Tool.PEN)) }
     val ctx = LocalContext.current
@@ -441,8 +442,10 @@ fun EditorScreen(
                                             Toast.makeText(c, tr("Pen detected – fingers now scroll and zoom"), Toast.LENGTH_SHORT).show()
                                         }
                                     }
-                                    override fun onAiLasso(page: Page, poly: FloatArray) =
+                                    override fun onAiLasso(page: Page, poly: FloatArray) {
+                                        vm.afterAiLasso()
                                         vm.aiLasso(page, poly) { while (canvases.any { it?.inputActive == true }) kotlinx.coroutines.delay(40) }
+                                    }
                                     override fun onLinkTap(link: com.advnotes.app.model.PageLink) = goToPage(link.notebookId, link.pageId)
                                     override fun onSwipePage(dir: Int) {
                                         if (navNow == "VERTICAL") vm.appendAndShow() else vm.swipe(dir, if (navNow == "TWO_PAGE") 2 else 1)
@@ -496,6 +499,7 @@ fun EditorScreen(
                                     v.setPages(now.notebook?.pages ?: nb.pages, now.pageIndex, jump, soft = now.softNav == now.nav)
                                 } else v.page = slotPage
                                 v.mathMarks = if (settings.mathCheck && settings.aiEnabled && mathVerdicts.isNotEmpty()) MathCheck.marks(slotPage, mathVerdicts) else emptyList()
+                                v.party = party
                                 v.aiLoops = aiLassos.filter { v.continuous || it.pageId == slotPage.id }.map { InkCanvasView.AiLoop(it.poly, it.note, it.pageId) }
                                 if (pageChanged && !v.continuous) {
                                     v.tag = slotPage.id; v.clearSelection()

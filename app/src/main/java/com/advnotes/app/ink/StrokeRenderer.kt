@@ -46,6 +46,7 @@ class StrokeRenderer(var pressureCurve: Float = 1f) {
 
     fun draw(canvas: Canvas, s: Stroke, live: Boolean = false) {
         if (s.count == 0) return
+        if (StarBadge.isStar(s)) { val (x, y, r) = StarBadge.place(s); StarBadge.draw(canvas, x, y, r); return }
         if (s.kind == InkKind.HIGHLIGHTER) {
             hlPaint.color = s.color
             hlPaint.strokeWidth = s.width

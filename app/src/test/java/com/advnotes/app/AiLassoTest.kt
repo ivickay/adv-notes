@@ -77,9 +77,9 @@ class AiLassoTest {
         assertEquals(c.lines[1].bounds.right, area.right, 2f)
     }
 
-    @Test fun tickSitsBesideTheLastLine() {
+    @Test fun starSitsBesideTheLastLine() {
         val c = AiLasso.content(page, all, oneLine)!!
-        val t = AiLasso.greenTick(c)
+        val t = AiLasso.star(c)
         val b = Geometry.bounds(t)
         assertTrue(b.left > 330f)
         assertTrue(b.centerY() in 160f..190f)

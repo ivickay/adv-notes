@@ -220,6 +220,8 @@ class InkCanvasView(context: Context) : View(context) {
         val locked = page.lockedIds
         val text = page.texts.lastOrNull { t -> t.id !in locked && x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + renderer.textHeight(t) }
         val image = if (text == null) page.images.lastOrNull { im -> im.id !in locked && x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h } else null
+        // A line or the outline of a shape is a small target, so it goes before a picture it is drawn on.
+        if (text == null) shapeAt(x, y)?.let { loopArea = null; setSelection(it.ids, emptySet()); return true }
         if (text == null && image == null) return false
         loopArea = null
         setSelection(emptySet(), setOfNotNull(text?.id), setOfNotNull(image?.id))
@@ -588,7 +590,7 @@ class InkCanvasView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
 
     // ---- gesture state ----
-    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, MOVE_SEL, SCALE_SEL, NAVIGATE }
+    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, MOVE_SEL, SCALE_SEL, RESHAPE, NAVIGATE }
 
     private var mode = Mode.IDLE
     private var activePointer = -1
@@ -620,7 +622,11 @@ class InkCanvasView(context: Context) : View(context) {
     private var lastEX = 0f; private var lastEY = 0f
 
     // selection
-    private class Selection(val strokeIds: Set<String>, val textIds: Set<String>, val bounds: RectF, val imageIds: Set<String> = emptySet(), val audioIds: Set<String> = emptySet()) {
+    private class Selection(val strokeIds: Set<String>, val textIds: Set<String>, val bounds: RectF, val imageIds: Set<String> = emptySet(), val audioIds: Set<String> = emptySet(),
+        /** Set when the selection is one shape: it then has handles of its own. */
+        val shape: ShapeEdit? = null,
+        /** Only the handles of a shape just drawn: no menu, and writing on beside it goes on as usual. */
+        val quiet: Boolean = false) {
         val ids get() = strokeIds + textIds + imageIds + audioIds
     }
     /** Image to select as soon as a page containing it arrives (right after inserting one). */
@@ -762,7 +768,7 @@ class InkCanvasView(context: Context) : View(context) {
     // Drawing
     // ------------------------------------------------------------------------------------
 
-    private fun excluded(): Set<String> = (selection?.ids ?: emptySet()) + listOfNotNull(editingTextId)
+    private fun excluded(): Set<String> = (selection?.ids ?: emptySet()) + listOfNotNull(editingTextId, celebration?.party?.star?.id)
 
     /** Text box being edited in place by the editor; hidden here while its editor is shown over the page. */
     var editingTextId: String? = null
@@ -806,7 +812,7 @@ class InkCanvasView(context: Context) : View(context) {
         c.drawRect(sh, sh * 2, PAGE_WIDTH + sh, p.height + sh * 2, shadowPaint)
         c.clipRect(0f, 0f, PAGE_WIDTH, p.height)
         // The active page's audio cards are not baked into the layer: they are drawn live every frame (progress).
-        renderer.drawPage(c, p, paperStyle, paperColor, if (neighbour) emptySet() else excluded(),
+        renderer.drawPage(c, p, paperStyle, paperColor, if (neighbour) setOfNotNull(celebration?.party?.star?.id) else excluded(),
             background = if (forLayer) layerBackground(p) else backgroundBitmap(p), images = if (forLayer) layerImages else liveImages, audioCards = neighbour)
         if (neighbour) p.links.forEach { drawLink(c, it) }
         c.restore()
@@ -925,8 +931,12 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.translate(selDx, selDy)
             canvas.scale(selScale, selScale, sel.bounds.left, sel.bounds.top)
             for (im in page.images) if (im.id in sel.imageIds) renderer.drawImage(canvas, im, liveImages(im))
-            for (s in page.strokes) if (s.kind == InkKind.HIGHLIGHTER && s.id in sel.strokeIds) renderer.draw(canvas, s)
-            for (s in page.strokes) if (s.kind == InkKind.PEN && s.id in sel.strokeIds) renderer.draw(canvas, s)
+            val pulled = reshaped
+            if (pulled != null) pulled.strokes.forEach { renderer.draw(canvas, it, live = true) }
+            else {
+                for (s in page.strokes) if (s.kind == InkKind.HIGHLIGHTER && s.id in sel.strokeIds) renderer.draw(canvas, s)
+                for (s in page.strokes) if (s.kind == InkKind.PEN && s.id in sel.strokeIds) renderer.draw(canvas, s)
+            }
             for (t in page.texts) if (t.id in sel.textIds) renderer.drawText(canvas, t)
             canvas.restore()
         }
@@ -1000,6 +1010,7 @@ class InkCanvasView(context: Context) : View(context) {
         }
         drawAiLoops(canvas)
         selection?.let { sel ->
+            if (sel.shape != null) { drawHandles(canvas, reshaped ?: sel.shape); return@let }
             val r = selViewRect(sel)
             canvas.drawRect(r, selPaint)
             val hr = 9f * density
@@ -1007,6 +1018,7 @@ class InkCanvasView(context: Context) : View(context) {
             canvas.drawCircle(r.right, r.bottom, hr * 0.5f, handleInner)
         }
         drawPadlocks(canvas)
+        celebrate(canvas)
         if (mode == Mode.ERASE) {
             canvas.drawCircle(toViewX(lastEX), toViewY(lastEY), tool.eraserSize / 2f, cursorPaint)
         } else if (hoverX >= 0 && mode == Mode.IDLE) {
@@ -1017,6 +1029,82 @@ class InkCanvasView(context: Context) : View(context) {
             }
             canvas.drawCircle(hoverX, hoverY, r, cursorPaint)
         }
+    }
+
+    // ---- shapes and their handles ----
+
+    /** The shape while one of its handles is being pulled. */
+    private var reshaped: ShapeEdit? = null
+    private var pulledHandle = -1
+    /** Handles of the selected shape as x, y pairs in page units, for tests. */
+    val shapeHandles: FloatArray? get() = selection?.shape?.handles
+
+    private fun drawHandles(c: Canvas, sh: ShapeEdit) {
+        val h = sh.handles; val r = 5.5f * density
+        for (i in 0 until h.size / 2) {
+            val x = toViewX(h[i * 2] + selDx); val y = toViewY(h[i * 2 + 1] + selDy)
+            c.drawCircle(x, y, if (i == pulledHandle) r * 1.35f else r, handlePaint)
+            if (i != pulledHandle) c.drawCircle(x, y, r * 0.62f, handleInner)
+        }
+    }
+
+    /** The handle at view point (x, y), or -1. */
+    private fun handleAt(sel: Selection, x: Float, y: Float, finger: Boolean): Int {
+        val h = sel.shape?.handles ?: return -1
+        val reach = (if (finger) 24f else if (sel.quiet) 10f else 16f) * density
+        var best = -1; var near = reach
+        for (i in 0 until h.size / 2) { val d = hypot(x - toViewX(h[i * 2]), y - toViewY(h[i * 2 + 1])); if (d < near) { near = d; best = i } }
+        return best
+    }
+
+    /** Whether the pen or finger at (x, y) takes hold of the shape to move it: on its line, or with a finger or the lasso anywhere in it. */
+    private fun onShape(sel: Selection, x: Float, y: Float, finger: Boolean): Boolean {
+        if (sel.quiet && !finger) return false
+        if (sel.strokeIds.any { id -> page.strokes.firstOrNull { it.id == id }?.let { ShapeEdit.distance(it, toPageX(x), toPageY(y)) * scale < (if (finger) 20f else 10f) * density } == true }) return true
+        return (finger || tool.tool == Tool.LASSO) && selViewRect(sel).contains(x, y)
+    }
+
+    /** The drawn shape under a finger: its line, or the inside of a small closed one. */
+    private fun shapeAt(x: Float, y: Float): ShapeEdit? {
+        val locked = page.lockedIds
+        val reach = 14f * density / scale
+        val b = RectF()
+        val near = page.strokes.filter { s ->
+            if (s.pressure || s.id in locked) return@filter false
+            Geometry.bounds(s, b); b.inset(-reach, -reach); b.contains(x, y)
+        }
+        near.map { it to ShapeEdit.distance(it, x, y) }.filter { it.second < reach }.sortedBy { it.second }.forEach { (s, _) -> ShapeEdit.of(page, s)?.let { return it } }
+        return near.asReversed().firstNotNullOfOrNull { s ->
+            Geometry.bounds(s, b)
+            if (!b.contains(x, y) || max(b.width(), b.height()) > 320f) null else ShapeEdit.of(page, s)?.takeIf { it.kind != ShapeKind.LINE && it.kind != ShapeKind.ARROW }
+        }
+    }
+
+    // ---- everything is right ----
+
+    private var celebration: Celebration? = null
+    private var partyStart = 0L
+    var party: Party? = null
+        set(v) {
+            if (v === field) return
+            field = v
+            if (v == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return
+            val p = if (v.pageId == page.id) page else strip.firstOrNull { it.id == v.pageId } ?: return
+            celebration = Celebration(v, p.strokes.filter { it.id in v.ink }); partyStart = 0L
+            layerDirty = true; invalidate()
+        }
+    val celebrating: Boolean get() = celebration != null
+
+    private fun celebrate(c: Canvas) {
+        val party = celebration ?: return
+        val i = if (party.party.pageId == page.id) at else strip.indexOfFirst { it.id == party.party.pageId }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (partyStart == 0L) { partyStart = now; performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.LONG_PRESS) }
+        c.save()
+        c.translate(tx, ty + (if (continuous && i >= 0) rel(i) else 0f) * scale); c.scale(scale, scale)
+        val more = i >= 0 && party.draw(c, now - partyStart, renderer)
+        c.restore()
+        if (more) postInvalidateOnAnimation() else { celebration = null; layerDirty = true; postInvalidateOnAnimation() }
     }
 
     private fun selViewRect(sel: Selection): RectF {
@@ -1125,7 +1213,7 @@ class InkCanvasView(context: Context) : View(context) {
                 padlockTap = null
                 val grip = !isStylus(e.getToolType(0))
                 val onOpenLock = selection != null && padlockAction(e.x, e.y, grip) != null
-                if (continuous) { listener?.onTouchStart(); if (!onOpenLock && selection?.let { selTouches(it, e.x, e.y) } != true) activateAt(e.y) }
+                if (continuous) { listener?.onTouchStart(); if (!onOpenLock && selection?.let { selTouches(it, e.x, e.y, grip) } != true) activateAt(e.y) }
                 padlockAction(e.x, e.y, grip)?.let { act ->
                     padlockTap = act; audioDownX = e.x; audioDownY = e.y
                     parent?.requestDisallowInterceptTouchEvent(true)
@@ -1155,7 +1243,7 @@ class InkCanvasView(context: Context) : View(context) {
                     beginInput(e, 0, finger = false)
                 } else if (fingersNavigate()) {
                     // A finger on the selection moves or resizes it, like the pen does.
-                    if (selection?.let { selTouches(it, e.x, e.y) } == true) beginInput(e, 0, finger = true) else beginNavigate(e, -1)
+                    if (selection?.let { selTouches(it, e.x, e.y, true) } == true) beginInput(e, 0, finger = true) else beginNavigate(e, -1)
                 } else {
                     beginInput(e, 0, finger = true)
                 }
@@ -1170,7 +1258,7 @@ class InkCanvasView(context: Context) : View(context) {
                     isStylus(e.getToolType(idx)) && (mode == Mode.IDLE || mode == Mode.NAVIGATE || activeIsFinger) -> {
                         if (mode == Mode.NAVIGATE) abandonNavigate() else if (mode != Mode.IDLE) cancelInput()
                         markStylus()
-                        if (selection?.let { selTouches(it, e.getX(idx), e.getY(idx)) } != true) activateAt(e.getY(idx))
+                        if (selection?.let { selTouches(it, e.getX(idx), e.getY(idx), false) } != true) activateAt(e.getY(idx))
                         beginInput(e, idx, finger = false)
                     }
                     mode == Mode.NAVIGATE -> resetNavAnchor(e, -1)
@@ -1310,7 +1398,8 @@ class InkCanvasView(context: Context) : View(context) {
     // ---- tools ----
 
     /** Whether (x, y) in view px would grab the selection or its resize handle. */
-    private fun selTouches(sel: Selection, x: Float, y: Float): Boolean {
+    private fun selTouches(sel: Selection, x: Float, y: Float, finger: Boolean): Boolean {
+        if (sel.shape != null) return handleAt(sel, x, y, finger) >= 0 || onShape(sel, x, y, finger)
         val r = selViewRect(sel)
         return r.contains(x, y) || hypot(x - r.right, y - r.bottom) < 22f * density
     }
@@ -1334,6 +1423,15 @@ class InkCanvasView(context: Context) : View(context) {
 
         // Interact with an existing selection first.
         selection?.let { sel ->
+            // The handles of a shape just drawn are only there for the tool that drew it.
+            if (sel.quiet && effTool in setOf(Tool.ERASER, Tool.LASSO, Tool.AI_LASSO)) { clearSelection(); return@let }
+            if (sel.shape != null) {
+                pulledHandle = handleAt(sel, vx, vy, finger)
+                if (pulledHandle >= 0) { mode = Mode.RESHAPE; listener?.onSelectionChanged(null); invalidate(); return }
+                if (onShape(sel, vx, vy, finger)) { mode = Mode.MOVE_SEL; return }
+                clearSelection()
+                return@let
+            }
             val r = selViewRect(sel)
             val hr = 22f * density
             if (hypot(vx - r.right, vy - r.bottom) < hr) { mode = Mode.SCALE_SEL; return }
@@ -1431,6 +1529,13 @@ class InkCanvasView(context: Context) : View(context) {
                 val inside = vx >= 0 && vx <= width && hypot(selDx, selDy) * scale > 6 * density
                 edgeScrollAt(if (inside && selectedCount > 0) vy else null)
             }
+            // The handle keeps its distance to the pen; only a real pull changes the shape.
+            Mode.RESHAPE -> selection?.shape?.let { sh ->
+                if (reshaped != null || hypot(x - startX, y - startY) * scale > 4 * density) {
+                    val h = sh.handles
+                    reshaped = sh.pulled(pulledHandle, (h[pulledHandle * 2] + x - startX).coerceIn(0f, PAGE_WIDTH), (h[pulledHandle * 2 + 1] + y - startY).coerceIn(0f, page.height))
+                }
+            }
             Mode.SCALE_SEL -> selection?.let { sel ->
                 val b = sel.bounds
                 val w0 = max(b.width(), 1f); val h0 = max(b.height(), 1f)
@@ -1525,6 +1630,7 @@ class InkCanvasView(context: Context) : View(context) {
                 val newStrokes = snapped.map { shapeStroke(it, drawKind, drawColor, drawWidth) }
                 commit(page.copy(strokes = page.strokes + newStrokes))
                 snapped = emptyList(); snappedKind = null
+                setSelection(newStrokes.map { it.id }.toSet(), emptySet(), quiet = true)
             }
             Mode.ERASE -> {
                 if (eraseChanged) commit(page.copy(strokes = eraseStrokes!!.toList(), texts = eraseTexts!!.toList()))
@@ -1539,6 +1645,7 @@ class InkCanvasView(context: Context) : View(context) {
                     val s = shapeNow()
                         .map { shapeStroke(it, InkKind.PEN, tool.penColor, tool.penWidth) }
                     commit(page.copy(strokes = page.strokes + s))
+                    setSelection(s.map { it.id }.toSet(), emptySet(), quiet = true)
                 }
             }
             Mode.TEXT -> {
@@ -1559,11 +1666,25 @@ class InkCanvasView(context: Context) : View(context) {
             Mode.MOVE_SEL -> {
                 edgeScrollAt(null)
                 // A finger tap always slides a little; that isn't a move.
-                if (activeIsFinger && hypot(selDx, selDy) * scale < 8 * density) { selDx = 0f; selDy = 0f; notifySelection() }
+                if (activeIsFinger && hypot(selDx, selDy) * scale < 8 * density) {
+                    selDx = 0f; selDy = 0f
+                    // A tap on the shape just drawn asks for its menu.
+                    selection?.takeIf { it.quiet }?.let { setSelection(it.strokeIds, emptySet()) }
+                    notifySelection()
+                }
                 val i = e.findPointerIndex(activePointer).coerceAtLeast(0)
                 if (listener?.onSelectionDrop(e.getX(i), e.getY(i)) == true) { selDx = 0f; selDy = 0f; notifySelection() } else dropSelectionOnPage()
             }
             Mode.SCALE_SEL -> applySelectionTransform()
+            Mode.RESHAPE -> {
+                val new = reshaped; val sel = selection
+                reshaped = null; pulledHandle = -1
+                if (new != null && sel != null) {
+                    val byId = new.strokes.associateBy { it.id }
+                    commit(page.copy(strokes = page.strokes.map { byId[it.id] ?: it }))
+                }
+                if (sel != null) setSelection(sel.strokeIds, emptySet(), quiet = sel.quiet)
+            }
             else -> Unit
         }
         mode = Mode.IDLE
@@ -1577,6 +1698,7 @@ class InkCanvasView(context: Context) : View(context) {
         pts.clear(); snapped = emptyList(); lassoPts.clear()
         eraseStrokes = null; eraseTexts = null
         selDx = 0f; selDy = 0f; selScale = 1f
+        reshaped = null; pulledHandle = -1
         mode = Mode.IDLE
         activePointer = -1
     }
@@ -1761,11 +1883,13 @@ class InkCanvasView(context: Context) : View(context) {
         return if (first) null else b
     }
 
-    private fun setSelection(strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet()) {
+    private fun setSelection(strokeIds: Set<String>, textIds: Set<String>, imageIds: Set<String> = emptySet(), audioIds: Set<String> = emptySet(), quiet: Boolean = false) {
         val b = boundsOf(page, strokeIds, textIds, imageIds, audioIds)
         if (b == null) { clearSelection(); return }
         b.inset(-6f, -6f)
-        selection = Selection(strokeIds, textIds, b, imageIds, audioIds)
+        val shape = if (textIds.isEmpty() && imageIds.isEmpty() && audioIds.isEmpty()) ShapeEdit.of(page, strokeIds) else null
+        if (quiet && shape == null) { clearSelection(); return }   // axes and charts have no handles
+        selection = Selection(strokeIds, textIds, b, imageIds, audioIds, shape, quiet)
         selDx = 0f; selDy = 0f; selScale = 1f
         layerDirty = true
         notifySelection()
@@ -1836,7 +1960,7 @@ class InkCanvasView(context: Context) : View(context) {
     /** What tapping (x, y) on a padlock does, if there is one: the open one locks the selection, a closed one unlocks. */
     private fun padlockAction(x: Float, y: Float, finger: Boolean): (() -> Unit)? {
         val reach = padlockSize + (if (finger) 9f else 3f) * density
-        selection?.takeIf { it.ids.isNotEmpty() && mode == Mode.IDLE }?.let { sel ->
+        selection?.takeIf { it.ids.isNotEmpty() && it.shape == null && mode == Mode.IDLE }?.let { sel ->
             val c = padlockAt(sel.bounds, 0f)
             if (hypot(x - c.x, y - c.y) < reach) return ::lockSelection
         }
@@ -1875,7 +1999,7 @@ class InkCanvasView(context: Context) : View(context) {
             if (toViewY(dy + p.height) < 0 || toViewY(dy) > height) continue
             p.locked.forEach { l -> lockRect(p, l)?.let { drawPadlock(c, padlockAt(it, dy), false) } }
         }
-        selection?.takeIf { it.ids.isNotEmpty() && mode == Mode.IDLE }?.let { drawPadlock(c, padlockAt(it.bounds, 0f), true) }
+        selection?.takeIf { it.ids.isNotEmpty() && it.shape == null && mode == Mode.IDLE }?.let { drawPadlock(c, padlockAt(it.bounds, 0f), true) }
     }
 
     fun hasSelection() = selection != null
@@ -2031,6 +2155,7 @@ class InkCanvasView(context: Context) : View(context) {
 
     private fun notifySelection() {
         val sel = selection ?: return
+        if (sel.quiet) return
         val r = selViewRect(sel)
         listener?.onSelectionChanged(SelectionInfo(r.left, r.top, r.right, r.bottom, sel.strokeIds.size + sel.textIds.size + sel.imageIds.size + sel.audioIds.size))
     }

@@ -33,13 +33,12 @@ import kotlin.math.sin
 /**
  * The AI lasso: circle something and the AI answers on the page, with no menu in between.
  * A question alone gets a worked solution underneath, wrong working gets a red circle round the
- * mistake (and nothing else), right working gets a green tick.
+ * mistake (and nothing else), right working gets a gold star.
  */
 object AiLasso {
     /** Marks are ordinary strokes (they save, undo and erase); the id prefix lets a re-check replace them. */
     const val MARK_PREFIX = "aimark-"
     const val RED = 0xFFE03131.toInt()
-    const val GREEN = 0xFF2F9E44.toInt()
 
     private const val LEFT = 56    // image margin with the line numbers
     private const val TOP = 34     // image margin with the x ruler
@@ -282,20 +281,11 @@ Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect,
         }, RED, 4f)
     }
 
-    /** A tick to the right of the last line of working (pulled in at the page edge). */
-    fun greenTick(c: Content): Stroke {
+    /** A gold star to the right of the last line of working (pulled in at the page edge). */
+    fun star(c: Content): Stroke {
         val last = c.lines.lastOrNull()?.bounds ?: c.region
-        val x = (last.right + 16f).coerceAtMost(PAGE_WIDTH - 50f)
-        val y = last.centerY()
-        val corners = floatArrayOf(x, y + 2f, x + 13f, y + 17f, x + 42f, y - 21f)
-        val pts = ArrayList<Float>()
-        for (k in 0..1) for (i in 0 until 8) {
-            val t = i / 8f
-            pts += corners[k * 2] + (corners[k * 2 + 2] - corners[k * 2]) * t
-            pts += corners[k * 2 + 1] + (corners[k * 2 + 3] - corners[k * 2 + 1]) * t
-        }
-        pts += corners[4]; pts += corners[5]
-        return mark(pts.toFloatArray(), GREEN, 5f)
+        val r = com.advnotes.app.ink.StarBadge.R
+        return com.advnotes.app.ink.StarBadge.stroke(newId(), (last.right + 20f + r).coerceAtMost(PAGE_WIDTH - r * 1.4f), last.centerY())
     }
 
     /**

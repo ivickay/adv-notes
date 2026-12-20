@@ -26,6 +26,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WorkspaceTest {
+    /** Shapes are recognised from their ink alone, at any size, and handwriting never is. */
+    @Test fun shapesFromInk() {
+        fun st(xy: FloatArray, id: String = com.advnotes.app.model.newId(), pressure: Boolean = false) = com.advnotes.app.model.Stroke(id = id, color = 1, width = 4f, pressure = pressure,
+            pts = FloatArray(xy.size / 2 * 3) { if (it % 3 == 2) 1f else Math.round(xy[it / 3 * 2 + it % 3] * 100) / 100f })
+        fun of(vararg s: com.advnotes.app.model.Stroke) = com.advnotes.app.ink.ShapeEdit.of(com.advnotes.app.model.Page(strokes = s.toList()), s[0])
+        val F = com.advnotes.app.ink.ShapeFactory; val K = com.advnotes.app.ink.ShapeKind.entries.associateBy { it.name }
+        assertEquals(K["LINE"], of(st(F.poly(floatArrayOf(10f, 10f, 437f, 211f))))!!.kind)
+        for (r in listOf(15f, 60f, 199f, 203f, 320f, 450f)) assertEquals("radius $r", K["ELLIPSE"], of(st(F.ellipse(500f, 500f, r, r * 0.8f)))!!.kind)
+        assertEquals(K["RECT"], of(st(F.make(K["RECT"]!!, 10f, 10f, 333f, 222f)[0]))!!.kind)
+        assertEquals(3, of(st(F.make(K["TRIANGLE"]!!, 10f, 10f, 333f, 222f)[0]))!!.handles.size / 2)
+        assertEquals(6, of(st(F.poly(floatArrayOf(0f, 50f, 40f, 0f, 120f, 0f, 160f, 50f, 120f, 100f, 40f, 100f, 0f, 50f))))!!.handles.size / 2)
+        val a = F.arrow(50f, 50f, 300f, 120f).map { st(it) }
+        assertEquals(K["ARROW"], of(a[0], a[1])!!.kind); assertEquals(K["ARROW"], of(a[1], a[0])!!.kind)
+        val longer = of(a[0], a[1])!!.pulled(1, 500f, 400f)
+        assertEquals(500f, longer.strokes[0].x(longer.strokes[0].count - 1), 0.5f); assertEquals(4f, longer.strokes[0].width, 0f)
+        assertNull(of(st(F.poly(floatArrayOf(10f, 10f, 437f, 211f)), pressure = true)))
+        assertNull(of(com.advnotes.app.ink.StarBadge.stroke("s", 100f, 100f)))
+    }
+
     /** Four quarter turns bring a page back to where it was, pictures and crops included. */
     @Test fun turningPages() {
         val st = com.advnotes.app.model.Stroke(color = 1, width = 4f, pts = floatArrayOf(100f, 200f, 1f, 300f, 900f, 0.5f))

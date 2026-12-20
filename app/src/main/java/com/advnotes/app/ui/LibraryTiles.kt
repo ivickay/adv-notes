@@ -186,7 +186,6 @@ internal fun FolderPicture(color: Int, modifier: Modifier = Modifier) = Canvas(m
     drawRoundRect(Brush.verticalGradient(listOf(shade(color, 0xFFFFFFFF, 0.20f), Color(color)), face, h), Offset(0f, face), Size(w, h - face), r)
     // Light catching the upper edge of the front.
     drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(w * 0.05f, face + h * 0.018f), Size(w * 0.90f, h * 0.012f), CornerRadius(h))
-    drawRoundRect(Color.White.copy(alpha = 0.30f), Offset(w * 0.1f, h * 0.88f), Size(w * 0.26f, h * 0.022f), CornerRadius(h))
 }
 
 /** A closed notebook: cloth cover with a darker spine, a stitched seam beside it and an elastic band. */

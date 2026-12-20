@@ -276,6 +276,107 @@ class UiSnapshots {
         assertEquals("nothing is rendered again", n, com.advnotes.app.ink.Backgrounds.renders)
     }
 
+    private fun ink(id: String, vararg p: Float) = com.advnotes.app.model.Stroke(id = id, color = 0xFF1A1A1A.toInt(), width = 4f, pts = FloatArray(p.size / 2 * 3) { if (it % 3 == 2) 0.7f else p[it / 3 * 2 + it % 3] })
+
+    /** The moment everything is right, frame by frame. */
+    @Test fun celebrationFrames() {
+        val work = listOf(ink("a", 80f, 260f, 110f, 300f, 140f, 260f), ink("b", 170f, 280f, 220f, 280f), ink("c", 250f, 255f, 290f, 265f, 250f, 300f, 300f, 300f), ink("d", 330f, 260f, 330f, 305f), ink("e", 80f, 340f, 320f, 350f))
+        val star = com.advnotes.app.ink.StarBadge.stroke("x", 390f, 320f)
+        val party = com.advnotes.app.ink.Celebration(com.advnotes.app.ink.Party("p", star, emptySet()), work, 7)
+        val times = listOf(200L, 400L, 560L, 680L, 800L, 1000L, 1300L, 1700L, 2200L, 2690L, 5000L)
+        val sheet = Bitmap.createBitmap(4 * 800, 3 * 620, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(sheet)
+        val draw = com.advnotes.app.ink.StrokeRenderer(1f)
+        times.forEachIndexed { i, t ->
+            c.save(); c.translate(i % 4 * 800f, i / 4 * 620f); c.clipRect(0f, 0f, 790f, 610f); c.drawColor(-1)
+            work.forEach { draw.draw(c, it) }
+            assertEquals(t < 2700, party.draw(c, t, draw)); if (t > 2700) draw.draw(c, star)
+            c.restore()
+        }
+        File(out, "160_celebration.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Shapes keep handles: pulling one reshapes without thickening, a finger brings them back, and writing beside goes on. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun shapeHandles() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", fingerMode = com.advnotes.app.data.FingerMode.NAVIGATE, holdToShape = true) }
+        val id = runBlocking { app.repo.save(Notebook(title = "Shapes!", paper = PaperStyle.GRID)) }.id
+        rule.waitForIdle(); rule.onNodeWithText("Shapes!").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        fun X(x: Float) = v.pageToViewX(x)
+        fun Y(y: Float) = v.pageToViewY(y)
+        // A wobbly line, held.
+        pen(v, (0..30).map { i -> X(150f + i * 8f) to Y(150f) + sin(i * 1.2f) * 3f }, { 0.6f }, holdAtEnd = true); settle()
+        var h = v.shapeHandles!!; assertEquals(4, h.size)
+        val width = v.page.strokes.single().width
+        snap("161_line_handles")
+        assertTrue("no menu for a shape just drawn", rule.onAllNodesWithText("Copy").fetchSemanticsNodes().isEmpty())
+        pen(v, line(X(h[2]), Y(h[3]), X(640f), Y(h[1])), { 0.5f }); settle()
+        val s = v.page.strokes.single()
+        assertEquals(640f, s.x(s.count - 1), 3f); assertEquals("the other end stays", h[0], s.x(0), 0.1f); assertEquals(width, s.width, 0f)
+        // Writing right under the line writes.
+        pen(v, wave(X(300f), Y(185f), 120f, 8f, 9f), { 0.6f }); settle()
+        assertEquals(2, v.page.strokes.size); assertTrue(!v.hasSelection())
+        // A box, its corner pulled; then found again by a finger.
+        pen(v, listOf(200f to 300f, 202f to 420f, 200f to 520f, 320f to 518f, 450f to 521f, 449f to 400f, 451f to 300f, 330f to 302f, 203f to 301f).zipWithNext().flatMap { (a, b) -> (0..9).map { X(a.first + (b.first - a.first) * it / 10f) to Y(a.second + (b.second - a.second) * it / 10f) } } + listOf(X(203f) to Y(301f)), { 0.6f }, holdAtEnd = true); settle()
+        h = v.shapeHandles!!; assertEquals("corners: ${h.toList()}", 8, h.size)
+        val k = (0..3).maxBy { h[it * 2] + h[it * 2 + 1] }
+        pen(v, line(X(h[k * 2]), Y(h[k * 2 + 1]), X(560f), Y(600f)), { 0.5f }); settle()
+        val box = com.advnotes.app.ink.Geometry.bounds(v.page.strokes.last())
+        assertEquals(563f, box.right, 4f); assertEquals(603f, box.bottom, 4f)
+        finger(v, listOf(X(800f) to Y(700f), X(800f) to Y(700f))); settle()
+        rule.runOnUiThread { v.clearSelection() }
+        fun tap(x: Float, y: Float) {
+            rule.runOnUiThread {
+                for (a in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val now = SystemClock.uptimeMillis(); if (a == MotionEvent.ACTION_DOWN) downTime = now
+                    v.dispatchTouchEvent(MotionEvent.obtain(downTime, now, a, 1, arrayOf(MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }),
+                        arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 0.1f }), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0))
+                    ShadowLooper.idleMainLooper(40, TimeUnit.MILLISECONDS)
+                }
+            }
+            settle()
+        }
+        tap(X(200f), Y(450f))
+        assertEquals(8, v.shapeHandles!!.size); rule.onNodeWithText("Copy").assertIsDisplayed()
+        snap("162_box_by_finger")
+        // A circle pulled larger stays a circle.
+        pen(v, loop(X(760f), Y(330f), (X(850f) - X(760f)), (Y(420f) - Y(330f)), 2f), { 0.6f }, holdAtEnd = true); settle()
+        h = v.shapeHandles!!; assertEquals(8, h.size)
+        pen(v, line(X(h[2]), Y(h[3]), X(900f), Y(h[3])), { 0.5f }); settle()
+        val round = com.advnotes.app.ink.Geometry.bounds(v.page.strokes.last()); assertEquals(round.width(), round.height(), 2f); assertTrue(round.width() > 250f)
+        snap("163_circle")
+        assertEquals(4, runBlocking { app.repo.load(id) }!!.pages[0].strokes.size)
+    }
+
+    /** An equation with a held fraction bar moves in one piece, also when the bar sticks out of the loop. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun fractionMovesTogether() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL") }
+        runBlocking { app.repo.save(Notebook(title = "Fraction", paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(strokes = listOf(
+            ink("top", 300f, 160f, 320f, 200f, 340f, 160f), ink("low", 300f, 260f, 320f, 300f, 340f, 260f)))))) }
+        rule.waitForIdle(); rule.onNodeWithText("Fraction").performClick(); settle()
+        val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+        fun X(x: Float) = v.pageToViewX(x)
+        fun Y(y: Float) = v.pageToViewY(y)
+        rule.onNodeWithContentDescriptionCompat("Pen"); settle()
+        pen(v, (0..30).map { i -> X(240f + i * 160f / 30) to Y(230f) + sin(i * 1.1f) * 2f }, { 0.6f }, holdAtEnd = true); settle()
+        val bar = v.page.strokes.last().id
+        rule.onNodeWithContentDescriptionCompat("Lasso"); settle()
+        fun y(id: String) = v.page.strokes.first { it.id == id }.y(0)
+        for ((rx, dy) in listOf(140f to 60f, 45f to 90f, 100f to -40f)) {
+            val was = listOf("top", bar, "low").map { y(it) }
+            rule.runOnUiThread { v.clearSelection() }
+            val mid = was[1]
+            pen(v, box(X(320f), Y(mid), X(rx) - X(0f), Y(90f) - Y(0f)), { 0.5f }); settle()
+            assertEquals("all of it with a loop $rx to each side", 3, v.selectedCount)
+            pen(v, line(X(320f), Y(mid + 20f), X(320f), Y(mid + 20f + dy)), { 0.5f }); settle()
+            listOf("top", bar, "low").forEachIndexed { i, id -> assertEquals("$id moved along", was[i] + dy, y(id), 1.5f) }
+        }
+        snap("164_fraction")
+    }
+
     /** The padlock on a selection locks it: no lasso, finger or eraser touches it until the padlock is tapped again. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun lockInPlace() {
@@ -1048,10 +1149,13 @@ class UiSnapshots {
             rule.waitForIdle()
             rule.onNodeWithContentDescriptionCompat("AI lasso")
             val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+            fun arm() { if (v.tool.tool != com.advnotes.app.ink.Tool.AI_LASSO) { rule.onNodeWithContentDescriptionCompat("AI lasso"); settle() } }
             fun circle(freehand: Boolean = false) {
+                arm()
                 val a = v.pageToViewX(310f) to v.pageToViewY(352f)
                 val rx = v.pageToViewX(490f) - a.first; val ry = v.pageToViewY(462f) - a.second
                 pen(v, if (freehand) loop(a.first, a.second, rx, ry) else box(a.first, a.second, rx, ry), { 0.5f })
+                assertEquals("back to what was in hand", com.advnotes.app.ink.Tool.PEN, v.tool.tool)
             }
             fun waitFor(what: String, done: () -> Boolean) {
                 repeat(100) { if (rule.runOnUiThread { done() }) return; Thread.sleep(100); ShadowLooper.idleMainLooper(60, TimeUnit.MILLISECONDS); rule.waitForIdle() }
@@ -1070,10 +1174,11 @@ class UiSnapshots {
             snap("110_ai_lasso_mistake")
 
             circle()
-            waitFor("the green tick") { marks().singleOrNull()?.color == com.advnotes.app.editor.AiLasso.GREEN }
-            snap("111_ai_lasso_tick")
+            waitFor("the star") { marks().singleOrNull()?.let(com.advnotes.app.ink.StarBadge::isStar) == true }
+            waitFor("the celebration ends") { !v.celebrating.also { v.draw(android.graphics.Canvas(Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888))) } }
+            snap("111_ai_lasso_star")
 
-            rule.onNode(androidx.compose.ui.test.hasContentDescription("Freehand")).performScrollTo().performClick()
+            arm(); rule.onNode(androidx.compose.ui.test.hasContentDescription("Freehand")).performScrollTo().performClick()
             settle()
             assertTrue("Freehand is on", !v.tool.lassoRect)
             circle(freehand = true)
@@ -1088,7 +1193,7 @@ class UiSnapshots {
 
             // Drawing fails: the answer still arrives, as text without tags.
             com.advnotes.app.editor.SolutionRenderer.override = { _, _ -> throw IllegalStateException("no WebView") }
-            rule.onNode(androidx.compose.ui.test.hasContentDescription("Rectangle")).performScrollTo().performClick()
+            arm(); rule.onNode(androidx.compose.ui.test.hasContentDescription("Rectangle")).performScrollTo().performClick()
             settle()
             assertTrue("Rectangle is on", v.tool.lassoRect)
             circle()

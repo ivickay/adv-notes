@@ -113,8 +113,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val currentPage: Page? get() = _ui.value.notebook?.pages?.getOrNull(_ui.value.pageIndex)
 
+    private val _party = MutableStateFlow<com.advnotes.app.ink.Party?>(null)
+    /** The last time everything was right, for the page to celebrate once. */
+    val party: StateFlow<com.advnotes.app.ink.Party?> = _party
+
+    /** The AI lasso was used: back to the tool that was in hand before it. */
+    fun afterAiLasso() { if (_tool.value.tool == com.advnotes.app.ink.Tool.AI_LASSO) setTool(_tool.value.copy(tool = a.toolBeforeAi)) }
+
     fun setTool(t: ToolState) {
         if (_tool.value == t) return
+        if (t.tool == com.advnotes.app.ink.Tool.AI_LASSO && _tool.value.tool != t.tool) a.toolBeforeAi = _tool.value.tool
         _tool.value = t
         toolPrefs.edit().putString("state", com.advnotes.app.data.AppJson.encodeToString(ToolState.serializer(), t)).apply()
     }
@@ -650,7 +658,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // The working was changed while the AI looked at it: a mark would be about the old version.
         val left = now.strokes.count { it.id in ids }
         if (left < ids.size) return tr("Your working changed. Circle it again to check it.")
-        val mark = if (verdict is AiLasso.Verdict.Mistake) AiLasso.redCircle(AiLasso.mistakeArea(verdict, c, f)) else AiLasso.greenTick(c)
+        val mark = if (verdict is AiLasso.Verdict.Mistake) AiLasso.redCircle(AiLasso.mistakeArea(verdict, c, f)) else AiLasso.star(c)
+        if (verdict is AiLasso.Verdict.Tick) _party.value = com.advnotes.app.ink.Party(page.id, mark, ids)
         commit(now.copy(strokes = now.strokes.filter { it.id !in c.oldMarks } + mark))
         return null
     }

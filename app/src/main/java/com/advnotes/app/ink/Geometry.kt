@@ -93,12 +93,18 @@ object Geometry {
         return inside
     }
 
-    /** A stroke counts as lassoed when most of its points are inside the polygon. */
+    /**
+     * A stroke counts as lassoed when half of it is inside the polygon, or less when its middle is: a fraction bar
+     * sticking out of both sides of the loop belongs to the numbers above and below it and must not stay behind.
+     */
     fun strokeInPolygon(s: Stroke, poly: FloatArray): Boolean {
         if (s.count == 0) return false
         var inside = 0
         for (i in 0 until s.count) if (pointInPolygon(s.x(i), s.y(i), poly)) inside++
-        return inside >= max(1, (s.count * 0.6f).toInt())
+        if (inside * 2 >= s.count) return true
+        if (inside < s.count * 0.3f) return false
+        val b = bounds(s)
+        return pointInPolygon(b.centerX(), b.centerY(), poly)
     }
 
     fun textBounds(t: TextBox, height: Float): RectF = RectF(t.x, t.y, t.x + t.width, t.y + height)
