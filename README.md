@@ -5,7 +5,7 @@
 **A handwriting notebook for Android tablets and the S Pen, with an AI lasso that marks your work.**
 
 Circle a question and the answer appears in handwriting. Circle your own answer and get a ✓, a ★ or a red circle.<br>
-Circuit stickers that snap together, themes with a landscape behind your pages, tabs, split view and a one-tap Google Drive backup.
+Themes with a landscape behind your pages, tabs, split view, a Google Drive backup and circuit stickers that snap together.
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
@@ -23,46 +23,46 @@ Circuit stickers that snap together, themes with a landscape behind your pages, 
 <td width="50%" valign="top">
 
 ### 🪄 The AI lasso
-Circle a question to have it solved **in handwriting on the page**, with the diagrams it needs. Circle your own working and it checks it: a tick, a gold star with a burst of confetti, or a red circle around the line that went wrong. When it's done, the lasso hands you back the pen you were using.
+Pick the AI lasso from the toolbar and draw it round a question. **Working that's wrong** gets a red ring round the first step that goes wrong, and nothing more, so you still get to fix it yourself. **Working that's right** earns a gold star and a burst of confetti. **A question you haven't tried** gets a worked solution written underneath it in handwriting. Then the lasso hands you back the pen you were using.
 
 </td>
-<td width="50%"><img src="docs/readme/celebration.gif" alt="A gold star and confetti for a right answer"><br><img src="docs/readme/ai_mistake.jpg" width="100%" alt="A red circle around a wrong answer"></td>
+<td width="50%"><img src="docs/readme/ai_lasso.gif" alt="The AI lasso picked from the toolbar: a red ring round a wrong answer, a gold star once it is fixed, and a solution written under a new question"></td>
 </tr>
 <tr>
-<td><img src="docs/readme/hero.jpg" alt="A circuit built with stickers, in the Forest theme"><img src="docs/readme/parts.jpg" alt="All circuit stickers"></td>
-<td valign="top">
-
-### ⚡ Circuit stickers that snap
-37 parts drawn to one scale: resistors, capacitors, inductors, sources, meters, diodes, transistors, an op-amp, a transformer and all seven logic gates. Tap a part's free end to add the next one, pull the pen to turn a corner, and a wire closes the loop. The ends click together, the parts stay one piece when you move, turn or erase them, and anything you draw can be saved as a sticker of your own.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
+<td width="50%"><img src="docs/readme/home_forest.jpg" width="49%"> <img src="docs/readme/home_sakura.jpg" width="49%"><br><img src="docs/readme/home_twilight.jpg" width="49%"> <img src="docs/readme/home_sunset.jpg" width="49%"></td>
+<td width="50%" valign="top">
 
 ### 🌲 Themes with scenery
 Fourteen themes, each with its own landscape behind your pages and along your notebook tabs: forests, mountains, dunes, falling blossom, waves. The sun turns into a moon and stars after six in the evening. It's drawn once and reused, so scrolling stays smooth, and it can be turned off.
 
 </td>
-<td><img src="docs/readme/home_forest.jpg" width="49%"> <img src="docs/readme/home_sakura.jpg" width="49%"><br><img src="docs/readme/home_twilight.jpg" width="49%"> <img src="docs/readme/home_sunset.jpg" width="49%"></td>
 </tr>
 <tr>
-<td><img src="docs/readme/split.jpg" alt="Two notebooks side by side"><img src="docs/readme/pages.jpg" alt="The page manager"></td>
-<td valign="top">
+<td width="50%" valign="top">
 
 ### 🗂️ Tabs, split view and folders
-Open notebooks sit as tabs, like dividers in a ring binder; drag one aside to work in two side by side, and drag questions from one into the other. Folders go 15 deep, notebooks and folders can be shown as pictures or as a list with their full names, and a page manager lets you reorder, rotate and lock pages.
+Open notebooks sit as tabs, like dividers in a ring binder; drag one aside to work in two side by side, and drag questions from one into the other. Folders go 15 deep, and notebooks and folders can be shown as pictures or as a list with their full names. A page manager lets you reorder, rotate and lock pages.
 
 </td>
+<td width="50%"><img src="docs/readme/split.jpg" alt="Two notebooks side by side"><img src="docs/readme/list.jpg" alt="Folders and notebooks as a list"></td>
 </tr>
 <tr>
-<td valign="top">
+<td width="50%"><img src="docs/readme/palettes.jpg" alt="Colour palettes"></td>
+<td width="50%" valign="top">
 
 ### 🎨 Five colours, seventeen palettes
 Five colours beside the pen, five beside the highlighter. Tap the one in use to fine-tune it; keep extra colours in the picker; swap all five at once with a palette (Blueprint, Autumn, Neon, Pastel, Resistor bands, …) or keep your own.
 
 </td>
-<td><img src="docs/readme/palettes.jpg" alt="Colour palettes"></td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### ⚡ Circuit stickers that snap
+37 parts drawn to one scale: resistors, capacitors, inductors, sources, meters, diodes, transistors, an op-amp, a transformer and all seven logic gates. Tap a part's free end to add the next one, pull the pen to turn a corner, and a wire closes the loop. The ends click together, parts stay one piece when you move, turn or erase them, and anything you draw can be saved as a sticker of your own.
+
+</td>
+<td width="50%"><img src="docs/readme/hero.jpg" alt="A circuit built with stickers, in the Forest theme"><img src="docs/readme/parts.jpg" alt="All circuit stickers"></td>
 </tr>
 </table>
 
@@ -76,7 +76,7 @@ A scientific calculator (fx-991CEX feature set), a PDF reader, AI chat, handwrit
 
 ## 🙏 Built on
 
-This is a fork of **[moondotgz/adv-notes](https://github.com/moondotgz/adv-notes)** (MIT), which did the hard groundwork: the pen engine, the PDF reader, the calculator and the AI plumbing. This fork adds the AI lasso, stickers, scenery, the new tabs and toolbar, StarNote import and the Drive backup.
+This is a fork of **[moondotgz/adv-notes](https://github.com/moondotgz/adv-notes)** (MIT), which did the hard groundwork: the pen engine, the PDF reader, the calculator and the AI plumbing. This fork adds the AI lasso, scenery, the new tabs and toolbar, StarNote import, the Drive backup and circuit stickers.
 
 ## Everything else
 

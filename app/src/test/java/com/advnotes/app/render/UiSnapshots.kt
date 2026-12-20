@@ -724,6 +724,11 @@ class UiSnapshots {
         rule.waitForIdle()
         ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS)
         rule.waitForIdle()
+        grab(name)
+    }
+
+    /** The screen as it is now, without letting any time pass. */
+    private fun grab(name: String) {
         rule.runOnUiThread {
             val main = rule.activity.window.decorView
             val w = main.width; val h = main.height
@@ -1309,6 +1314,133 @@ class UiSnapshots {
         val c = cropped.crop!!
         assert(kotlin.math.abs(c[0] - 0.25f) < 0.03f && kotlin.math.abs(c[1] - 0.25f) < 0.03f && c[2] == 1f && c[3] == 1f) { "crop $c" }
         assert(kotlin.math.abs(cropped.x - 350f) < 12f && kotlin.math.abs(cropped.w - 450f) < 12f) { "box $cropped" }
+    }
+
+    /** The animation for the project page: popular questions, the AI lasso picked from the toolbar and drawn round them. */
+    @Test fun readmeLassoDemo() {
+        val app = AdvNotesApp.instance
+        val ink = org.json.JSONObject(javaClass.getResource("/demo_ink.json")!!.readText())
+        fun strokes(k: String, color: Int = 0xFF1A1A1A.toInt()) = ink.getJSONArray(k).let { a -> (0 until a.length()).map { i ->
+            val xy = a.getJSONArray(i)
+            com.advnotes.app.model.Stroke(id = "$k$i", color = color, width = 3.2f, pts = FloatArray(xy.length() / 2 * 3) { j -> if (j % 3 == 2) 0.55f + 0.1f * kotlin.math.sin(j / 7f) else xy.getDouble(j / 3 * 2 + j % 3).toFloat() })
+        } }
+        val start = strokes("q1") + strokes("w1") + strokes("w2") + strokes("bad") + strokes("q2")
+        val nbId = runBlocking { app.repo.save(Notebook(title = "Exam practice", paper = PaperStyle.GRID, pages = listOf(com.advnotes.app.model.Page(strokes = start)))) }.id
+        val replies = ArrayList<String>()
+        val bodies = java.util.Collections.synchronizedList(ArrayList<String>())
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val c = runCatching { server.accept() }.getOrNull() ?: break
+                c.use {
+                    val inp = c.getInputStream()
+                    fun readLine(): String { val sb = StringBuilder(); while (true) { val b = inp.read(); if (b < 0 || b == 10) break; if (b != 13) sb.append(b.toChar()) }; return sb.toString() }
+                    var len = 0
+                    while (true) { val l = readLine(); if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) len = l.substringAfter(':').trim().toInt() }
+                    bodies += String(inp.readNBytes(len))
+                    Thread.sleep(1600)   // thinking
+                    val text = kotlinx.serialization.json.JsonPrimitive(replies[(bodies.size - 1).coerceAtMost(replies.size - 1)]).toString()
+                    val out = listOf("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
+                        """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":$text}}""",
+                        """{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""").joinToString("") { "data: $it\n\n" }.toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush() }
+                }
+            }
+        }
+        // The worked solution, written in the app's handwriting font.
+        com.advnotes.app.editor.SolutionRenderer.override = { _, w ->
+            val k = w / 1000f; val h = (300 * k).toInt()
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            val font = androidx.core.content.res.ResourcesCompat.getFont(app, com.advnotes.app.R.font.caveat)
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 46 * k }
+            val red = 0xFFD62828.toInt(); val ink2 = 0xFF1A1A1A.toInt()
+            fun t(x: Float, y: Float, s: String, col: Int = ink2, size: Float = 46f) { p.color = col; p.textSize = size * k; c.drawText(s, x * k, y * k, p) }
+            t(60f, 60f, "Product rule:  u = x²,  v = sin x", red)
+            t(60f, 125f, "dy/dx  =  u′v + uv′")
+            t(60f, 195f, "dy/dx  =  2x sin x + x² cos x")
+            val bw = p.measureText("2x sin x + x² cos x") / k
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3 * k; p.color = ink2
+            val bx = 60f + p.apply { style = android.graphics.Paint.Style.FILL }.measureText("dy/dx  =  ") / k
+            p.style = android.graphics.Paint.Style.STROKE
+            c.drawRect((bx - 10) * k, 150 * k, (bx + bw + 12) * k, 212 * k, p); p.style = android.graphics.Paint.Style.FILL
+            t(60f, 265f, "The slope of the curve at any x.", red, 40f)
+            com.advnotes.app.editor.SolutionRenderer.Sheet(java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), 300f)
+        }
+        val provider = com.advnotes.app.data.ProviderType.CUSTOM_ANTHROPIC
+        val log = StringBuilder()
+        var frame = 0
+        fun shot(n: Int = 1, step: Long = 0) = repeat(n) { if (step > 0) { ShadowLooper.idleMainLooper(step, TimeUnit.MILLISECONDS); rule.waitForIdle() }; grab("demo_%04d".format(frame++)) }
+        try {
+            app.settings.setBaseUrl(provider, "http://127.0.0.1:${server.localPort}/")
+            app.settings.setModel(provider, "claude-test")
+            app.settings.update { it.copy(provider = provider, aiEnabled = true, pythonTool = false, editorTheme = "forest", toolbarDock = "TOP", showMyTools = false) }
+            rule.waitForIdle()
+            rule.onNodeWithText("Exam practice").performClick(); settle()
+            val v = rule.runOnUiThread { findCanvas(rule.activity.window.decorView)!! }
+            val loc = IntArray(2); rule.runOnUiThread { v.getLocationInWindow(loc) }
+            fun vx(x: Float) = v.pageToViewX(x)
+            fun vy(y: Float) = v.pageToViewY(y)
+            fun tap(desc: String) {
+                val b = rule.onNode(androidx.compose.ui.test.hasContentDescription(desc)).fetchSemanticsNode().boundsInRoot
+                log.append("tap $frame ${b.center.x} ${b.center.y}\n")
+                shot(2, 60)
+                rule.onNode(androidx.compose.ui.test.hasContentDescription(desc)).performClick(); rule.waitForIdle()
+                shot(3, 80)
+            }
+            /** A pen movement through page points, filmed every [every] moves. */
+            fun move(pts: List<Pair<Float, Float>>, every: Int = 2, pressure: Float = 0.55f) {
+                rule.runOnUiThread { v.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, vx(pts[0].first), vy(pts[0].second), pressure)) }
+                for (i in 1 until pts.size) {
+                    rule.runOnUiThread { ShadowLooper.idleMainLooper(12, TimeUnit.MILLISECONDS); v.dispatchTouchEvent(ev(MotionEvent.ACTION_MOVE, vx(pts[i].first), vy(pts[i].second), pressure)) }
+                    if (i % every == 0) { log.append("pen $frame ${vx(pts[i].first) + loc[0]} ${vy(pts[i].second) + loc[1]}\n"); grab("demo_%04d".format(frame++)) }
+                }
+                rule.runOnUiThread { val l = pts.last(); v.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, vx(l.first), vy(l.second), 0f)) }
+                rule.waitForIdle()
+            }
+            fun box(l: Float, t: Float, r: Float, b: Float, n: Int = 22) = (0..n).map { i -> val q = i / n.toFloat(); (l + (r - l) * q) to (t + (b - t) * q) }
+            fun marks() = v.page.strokes.filter { com.advnotes.app.editor.AiLasso.isMark(it) }
+            fun waitAndFilm(what: String, done: () -> Boolean) {
+                repeat(80) { if (rule.runOnUiThread { done() }) return; Thread.sleep(60); shot(1, 100) }
+                throw AssertionError("$what never came")
+            }
+            // Where the wrong "−3" is, in the picture the AI is sent.
+            val all = v.page.strokes.filter { it.id.startsWith("q1") || it.id.startsWith("w") || it.id.startsWith("bad") }
+            val region = android.graphics.RectF(com.advnotes.app.ink.Geometry.bounds(all[0])).apply { all.forEach { union(com.advnotes.app.ink.Geometry.bounds(it)) } }
+            val bad = android.graphics.RectF(com.advnotes.app.ink.Geometry.bounds(strokes("bad")[0])).apply { strokes("bad").forEach { union(com.advnotes.app.ink.Geometry.bounds(it)) } }
+            val sc = minOf((1400 - 56) / (region.width() + 24), (1400 - 34) / (region.height() + 24), 2.5f)
+            fun ix(x: Float) = ((x - (region.left - 12)) * sc + 56).toInt()
+            replies += "ACTION: MISTAKE lines=3 x=${ix(bad.left) - 4}-${ix(bad.right) + 4}"
+            replies += "ACTION: TICK"
+            replies += "ACTION: SOLVE\n<p>dy/dx = 2x sin x + x² cos x</p>"
+
+            shot(8, 100)
+            tap("AI lasso")
+            move(box(region.left - 30, region.top - 30, region.right + 40, region.bottom + 30))
+            waitAndFilm("the red circle") { marks().isNotEmpty() }
+            shot(14, 100)
+            // Put it right: erase the "−3", write a 3.
+            tap("Eraser")
+            move(listOf(bad.left - 6 to bad.centerY() - 14, bad.right + 6 to bad.centerY() + 4, bad.left - 6 to bad.centerY() + 10, bad.right + 8 to bad.centerY() - 8).let { p -> p.zipWithNext().flatMap { (a, b) -> (0..6).map { k -> (a.first + (b.first - a.first) * k / 6) to (a.second + (b.second - a.second) * k / 6) } } }, every = 2)
+            shot(2, 80)
+            tap("Pen")
+            for (s in strokes("good")) move((0 until s.count).map { s.x(it) to s.y(it) }, every = 3)
+            shot(5, 100)
+            tap("AI lasso")
+            move(box(region.left - 30, region.top - 30, region.right + 40, region.bottom + 30))
+            waitAndFilm("the star") { marks().any(com.advnotes.app.ink.StarBadge::isStar) }
+            shot(36, 80)
+            shot(10, 100)
+            // A question not tried yet: solved under it, in handwriting.
+            val q2 = strokes("q2"); val qb = android.graphics.RectF(com.advnotes.app.ink.Geometry.bounds(q2[0])).apply { q2.forEach { union(com.advnotes.app.ink.Geometry.bounds(it)) } }
+            tap("AI lasso")
+            move(box(qb.left - 30, qb.top - 25, qb.right + 30, qb.bottom + 25))
+            waitAndFilm("the solution") { v.page.images.isNotEmpty() }
+            waitForPictures(); shot(30, 100)
+            File(out, "demo_log.txt").writeText(log.toString())
+        } finally {
+            server.close(); com.advnotes.app.editor.SolutionRenderer.override = null
+        }
     }
 
     /** Circle with the AI lasso → the answer lands on the page: red circle, then (re-circled) green tick, then a solution. */
