@@ -627,7 +627,7 @@ private fun DriveSection() {
     val status by app.drive.status.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val connect = rememberDriveAuthLauncher { ok -> if (ok) scope.launch { app.drive.sync() } }
+    val connect = rememberDriveAuthLauncher { ok -> if (ok) SyncWorker.runNow(ctx) }
 
     val progress by app.drive.progress.collectAsState()
     var asking by remember { mutableStateOf(false) }
@@ -659,7 +659,7 @@ private fun DriveSection() {
                 SyncWorker.schedule(ctx, v)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = status != SyncStatus.Running, onClick = { scope.launch { app.drive.sync() } }) { Text(tr("Back up now")) }
+                Button(enabled = status != SyncStatus.Running, onClick = { SyncWorker.runNow(ctx) }) { Text(tr("Back up now")) }
                 OutlinedButton(enabled = status != SyncStatus.Running, onClick = { asking = true }) { Text(tr("Restore…")) }
                 if (status == SyncStatus.NeedsSignIn) OutlinedButton(onClick = connect) { Text(tr("Reconnect")) }
                 TextButton(onClick = { scope.launch { app.drive.disconnect() } }) { Text(tr("Disconnect")) }
@@ -671,7 +671,7 @@ private fun DriveSection() {
         onDismissRequest = { asking = false },
         title = { Text(tr("Restore from Google Drive?")) },
         text = { Text(tr("This brings back every notebook in your backup that isn't on this tablet, with its PDFs and pictures, and your folders, stickers, colours and settings. Notebooks already here stay as they are.")) },
-        confirmButton = { TextButton(onClick = { asking = false; scope.launch { app.drive.restore() } }) { Text(tr("Restore")) } },
+        confirmButton = { TextButton(onClick = { asking = false; SyncWorker.runNow(ctx, restore = true) }) { Text(tr("Restore")) } },
         dismissButton = { TextButton(onClick = { asking = false }) { Text(tr("Cancel")) } },
     )
 }

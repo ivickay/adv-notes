@@ -59,7 +59,8 @@ enum class Part(private val en: String, internal val draw: Pen.() -> Unit) {
     NOT("NOT gate", { line(-40, 0, -16, 0, mark = 'S'); line(-16, -16, 14, 0, -16, 16, -16, -16); bubble(); line(20, 0, 40, 0, mark = 'E') }),
     NAND("NAND gate", { inputs(-26); and(-6); bubble(); line(20, 0, 40, 0, mark = 'E') }),
     NOR("NOR gate", { inputs(-21); or(-6); bubble(); line(20, 0, 40, 0, mark = 'E') }),
-    XOR("XOR gate", { inputs(-20); arc(-43, 0, 26, -38, 38); or(); line(20, 0, 40, 0, mark = 'E') });
+    XOR("XOR gate", { inputs(-20); arc(-43, 0, 26, -38, 38); or(); line(20, 0, 40, 0, mark = 'E') }),
+    XNOR("XNOR gate", { inputs(-25); arc(-49, 0, 26, -38, 38); or(-6); bubble(); line(20, 0, 40, 0, mark = 'E') });
 
     val label: String get() = tr(en)
 

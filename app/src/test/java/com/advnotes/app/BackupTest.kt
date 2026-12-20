@@ -164,3 +164,22 @@ class BackupTest {
         assertTrue(drive.files.values.any { it.props["notebookId"] == "n2" && !drive.files[it.parents[0]]!!.trashed })
     }
 }
+
+/** Back up now runs as a job of its own, which finishes and leaves everything on Drive. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BackupJobTest {
+    @Test fun backUpNowAsAJob() = runBlocking {
+        val app = AdvNotesApp.instance
+        com.advnotes.app.data.SettingsStore.secretsOverride = { it.getSharedPreferences("test-secrets", 0) }
+        val drive = FakeDrive()
+        app.drive.client = OkHttpClient.Builder().addInterceptor(drive).build(); app.drive.tokenOverride = { "t" }
+        app.settings.update { it.copy(driveAccount = "me@example.com") }
+        repeat(3) { app.repo.save(Notebook(id = "j$it", title = "J $it")) }
+        val w = androidx.work.testing.TestListenableWorkerBuilder<com.advnotes.app.sync.SyncWorker>(app).setInputData(androidx.work.workDataOf("job" to "backup")).build()
+        val r = w.doWork()
+        assertEquals(androidx.work.ListenableWorker.Result.success(), r)
+        assertEquals(3, drive.files.values.count { it.props["kind"] == "notebook" })
+        app.drive.tokenOverride = null; app.settings.update { it.copy(driveAccount = null) }
+    }
+}

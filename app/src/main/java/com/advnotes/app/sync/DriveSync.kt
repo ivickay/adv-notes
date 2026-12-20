@@ -170,7 +170,12 @@ class DriveSync(
         _progress.value = 0 to todo.size
         for (step in todo) {
             if (late()) break
-            step(); done++; _progress.value = done to todo.size
+            // A dropped connection is tried again a few times before giving up.
+            var tries = 0
+            while (true) {
+                try { step(); break } catch (e: java.io.IOException) { if (++tries >= 4) throw e; kotlinx.coroutines.delay(2000L * tries) }
+            }
+            done++; _progress.value = done to todo.size
         }
         unfinished = done < todo.size
         // The rest: folders, stickers and settings, and which notebooks there were.

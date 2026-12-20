@@ -148,7 +148,7 @@ fun LibraryScreen(
     }
 
     val driveAuth = rememberDriveAuthLauncher { ok ->
-        if (ok) scope.launch { app.drive.sync() }
+        if (ok) com.advnotes.app.sync.SyncWorker.runNow(ctx)
     }
 
     var update by remember { mutableStateOf<com.advnotes.app.update.Update?>(null) }
@@ -269,7 +269,7 @@ fun LibraryScreen(
                             else BarButton(
                                 when (sync) { is SyncStatus.Done -> L.CloudOk; is SyncStatus.Error, SyncStatus.NeedsSignIn -> L.CloudOff; else -> L.CloudSync },
                                 when (sync) { is SyncStatus.Done -> tr("Backed up"); is SyncStatus.Error, SyncStatus.NeedsSignIn -> tr("Backup problem"); else -> tr("Back up now") },
-                            ) { scope.launch { app.drive.sync() } }
+                            ) { com.advnotes.app.sync.SyncWorker.runNow(ctx) }
                         }
                         BarButton(if (rows) L.Tiles else L.ListRows, if (rows) tr("Show as pictures") else tr("Show as a list")) { app.settings.update { it.copy(listView = !it.listView) } }
                     }

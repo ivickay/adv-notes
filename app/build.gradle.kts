@@ -19,8 +19,8 @@ android {
         applicationId = "com.advnotes.app.ailasso"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "2.12.0"
+        versionCode = 64
+        versionName = "2.12.1"
         buildConfigField("boolean", "HAS_LLAMA", buildLlama.toString())
 
         // -PwithX86 adds x86_64 so debug builds run in Waydroid / emulators; releases stay arm64-only.
@@ -129,6 +129,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.work:work-testing:2.10.3")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
