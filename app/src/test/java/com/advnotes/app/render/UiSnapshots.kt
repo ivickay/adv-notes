@@ -211,7 +211,7 @@ class UiSnapshots {
         assertEquals("moved to page 2", listOf(0, 1), pages().take(2).map { it.images.size })
         val im = pages()[1].images.single()
         assertTrue("whole on its page: ${im.y}", im.y >= 0f && im.y + im.h <= pages()[1].height)
-        assertEquals("still selected", 1, v.selectedImages().size)
+        assertEquals("still selected (page ${v.activeIndex}, tool ${v.tool.tool}, ${v.page.images.map { it.id }}, any ${v.hasSelection()})", 1, v.selectedImages().size)
         rule.runOnUiThread { vm.undo() }; settle()
         assertEquals("one undo brings it back", listOf(1, 0), pages().take(2).map { it.images.size })
         assertEquals(200f, pages()[0].images.single().y, 0.01f)
@@ -1093,7 +1093,10 @@ class UiSnapshots {
     }
 
     private fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>.onNodeWithContentDescriptionCompat(desc: String) {
-        onNode(androidx.compose.ui.test.hasContentDescription(desc)).performClick()
+        val n = onNode(androidx.compose.ui.test.hasContentDescription(desc))
+        // A tool may be further along the toolbar than fits.
+        runCatching { n.performScrollTo() }
+        n.performClick()
         waitForIdle()
     }
 }

@@ -629,9 +629,12 @@ fun EditorScreen(
                                 v.continuous = nav == "VERTICAL"
                                 if (v.continuous) {
                                     // The view moves only when asked to (page list, new page…), not because scrolling changed the page.
-                                    val jump = v.getTag(R.id.canvas_nav) != ui.nav
-                                    v.setTag(R.id.canvas_nav, ui.nav)
-                                    v.setPages(nb.pages, ui.pageIndex, jump, soft = ui.softNav == ui.nav)
+                                    // Straight from the source: [ui] can be a moment older than an edit the canvas has just made,
+                                    // and handing that back would undo it on screen and drop the selection.
+                                    val now = vm.ui.value.takeIf { it.notebook?.id == nb.id } ?: ui
+                                    val jump = v.getTag(R.id.canvas_nav) != now.nav
+                                    v.setTag(R.id.canvas_nav, now.nav)
+                                    v.setPages(now.notebook?.pages ?: nb.pages, now.pageIndex, jump, soft = now.softNav == now.nav)
                                 } else v.page = slotPage
                                 v.mathMarks = if (settings.mathCheck && settings.aiEnabled && mathVerdicts.isNotEmpty()) MathCheck.marks(slotPage, mathVerdicts) else emptyList()
                                 v.aiLoops = aiLassos.filter { v.continuous || it.pageId == slotPage.id }.map { InkCanvasView.AiLoop(it.poly, it.note, it.pageId) }
