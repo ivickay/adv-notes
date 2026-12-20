@@ -113,25 +113,38 @@ val LocalAppTheme = androidx.compose.runtime.staticCompositionLocalOf<AppTheme?>
 @Composable
 fun ThemeScene(t: AppTheme, modifier: Modifier = Modifier) = Canvas(modifier) { landscape(t) }
 
-private fun rnd(i: Int, s: Int): Float { val v = sin(i * 78.233 + s * 37.719) * 43758.5453; return (v - floor(v)).toFloat() }
+internal fun rnd(i: Int, s: Int): Float { val v = sin(i * 78.233 + s * 37.719) * 43758.5453; return (v - floor(v)).toFloat() }
 
-private fun DrawScope.landscape(t: AppTheme) {
+internal fun DrawScope.pine(x: Float, y: Float, s: Float, color: Color) {
+    for (k in 0..2) {
+        val top = y - s * (0.28f + 0.24f * k); val q = s * (0.30f - 0.07f * k)
+        drawPath(Path().apply { moveTo(x - q, top + s * 0.3f); lineTo(x, top - s * 0.08f); lineTo(x + q, top + s * 0.3f); close() }, color)
+    }
+    drawRect(color, Offset(x - s * 0.03f, y - s * 0.05f), Size(s * 0.06f, s * 0.08f))
+}
+
+/** [sky]: with its own glow, sun and stars. Wider than a card there is more of everything instead of the same stretched. */
+internal fun DrawScope.landscape(t: AppTheme, sky: Boolean = true) {
     val w = size.width; val h = size.height
+    val wide = (w / h / 1.35f).coerceIn(1f, 12f)
     val c = t.sceneColors.map { Color(it) }
     val glow = c[0]; val back = c[1]; val mid = c[2]; val front = c[3]; val light = c[4]
-    drawRect(Brush.verticalGradient(0f to glow.copy(alpha = 0f), 0.75f to glow.copy(alpha = 0.8f), 1f to glow.copy(alpha = 0.8f)))
+    if (sky) drawRect(Brush.verticalGradient(0f to glow.copy(alpha = 0f), 0.75f to glow.copy(alpha = 0.8f), 1f to glow.copy(alpha = 0.8f)))
     fun sun(x: Float, y: Float, r: Float) {
+        if (!sky) return
         drawCircle(light.copy(alpha = 0.18f), h * r * 1.7f, Offset(w * x, h * y)); drawCircle(light.copy(alpha = 0.95f), h * r, Offset(w * x, h * y))
     }
     fun wave(base: Float, amp: Float, f: Float, ph: Float, color: Color) {
         val p = Path().apply { moveTo(0f, h) }
-        for (i in 0..48) {
-            val x = i / 48f; val a = x * f * 2 * PI
+        val n = (48 * wide).toInt()
+        for (i in 0..n) {
+            val x = i / n.toFloat(); val a = x * f * (1 + (wide - 1) * 0.7f) * 2 * PI
             p.lineTo(x * w, h * (base - amp * (sin(a + ph) * 0.65 + sin(a * 2.3 + ph * 1.7) * 0.35)).toFloat())
         }
         p.lineTo(w, h); p.close(); drawPath(p, color)
     }
-    fun peaks(base: Float, amp: Float, n: Int, seed: Int, color: Color) {
+    fun peaks(base: Float, amp: Float, few: Int, seed: Int, color: Color) {
+        val n = (few * wide).toInt()
         val p = Path().apply { moveTo(0f, h) }
         for (i in 0..n) {
             val v = sin(i * 12.9898 + seed) * 43758.5453; val r = (v - floor(v)).toFloat()
@@ -139,36 +152,31 @@ private fun DrawScope.landscape(t: AppTheme) {
         }
         p.lineTo(w, h); p.close(); drawPath(p, color)
     }
-    fun pine(x: Float, y: Float, s: Float, color: Color) {
-        for (k in 0..2) {
-            val top = y - s * (0.28f + 0.24f * k); val q = s * (0.30f - 0.07f * k)
-            drawPath(Path().apply { moveTo(x - q, top + s * 0.3f); lineTo(x, top - s * 0.08f); lineTo(x + q, top + s * 0.3f); close() }, color)
-        }
-        drawRect(color, Offset(x - s * 0.03f, y - s * 0.05f), Size(s * 0.06f, s * 0.08f))
-    }
     when (t.scene) {
         Scene.HILLS -> { sun(0.74f, 0.36f, 0.12f); wave(0.62f, 0.10f, 0.9f, 0.4f, back); wave(0.74f, 0.09f, 1.2f, 2.1f, mid); wave(0.88f, 0.06f, 1f, 4f, front) }
         Scene.MOUNTAINS -> {
-            for (i in 0 until 34) drawCircle(light.copy(alpha = 0.4f + 0.6f * rnd(i, 4)), h * (0.006f + 0.009f * rnd(i, 3)), Offset(w * rnd(i, 1), h * 0.55f * rnd(i, 2)))
+            if (sky) for (i in 0 until 34) drawCircle(light.copy(alpha = 0.4f + 0.6f * rnd(i, 4)), h * (0.006f + 0.009f * rnd(i, 3)), Offset(w * rnd(i, 1), h * 0.55f * rnd(i, 2)))
             sun(0.76f, 0.24f, 0.09f); peaks(0.72f, 0.40f, 9, 1, back); peaks(0.82f, 0.32f, 12, 5, mid); wave(0.90f, 0.05f, 1.3f, 1f, front)
         }
         Scene.WAVES -> { sun(0.72f, 0.32f, 0.11f); wave(0.60f, 0.04f, 2f, 0.3f, back); wave(0.72f, 0.045f, 2.4f, 1.6f, mid); wave(0.85f, 0.05f, 1.9f, 3.1f, front) }
         Scene.SEA -> {
             sun(0.5f, 0.56f, 0.17f); drawRect(back, Offset(0f, h * 0.62f), Size(w, h * 0.38f))
-            for (i in 0 until 7) { val q = w * (0.13f - 0.012f * i); drawRect(light.copy(alpha = 0.75f - 0.09f * i), Offset(w * 0.5f - q + w * 0.02f * sin(i * 2f), h * (0.65f + 0.045f * i)), Size(2 * q, h * 0.014f)) }
+            if (sky) for (i in 0 until 7) { val q = w * (0.13f - 0.012f * i); drawRect(light.copy(alpha = 0.75f - 0.09f * i), Offset(w * 0.5f - q + w * 0.02f * sin(i * 2f), h * (0.65f + 0.045f * i)), Size(2 * q, h * 0.014f)) }
             wave(0.80f, 0.03f, 2.2f, 1f, mid); wave(0.91f, 0.03f, 1.7f, 3f, front)
         }
-        Scene.DUNES -> { sun(0.28f, 0.34f, 0.12f); wave(0.66f, 0.10f, 0.7f, 1.2f, back); wave(0.80f, 0.10f, 0.8f, 3.4f, mid); wave(0.92f, 0.05f, 0.9f, 0.5f, front) }
+        Scene.DUNES -> { sun(0.28f, 0.34f, 0.12f); wave(0.66f, 0.10f, 0.7f, 1.2f, back); wave(0.80f, 0.10f, 0.8f, 3.4f, mid); wave(0.92f, 0.05f, 0.9f, 0.5f, front)
+            if (!sky) for (i in 0 until (4 * wide).toInt()) with(Scenery) { cactus(w * (i + 0.15f + 0.7f * rnd(i, 7)) / (4 * wide), h * (0.95f + 0.03f * rnd(i, 9)), h * (0.2f + 0.16f * rnd(i, 8)), front) } }
         Scene.PINES -> {
             sun(0.75f, 0.3f, 0.10f); wave(0.66f, 0.08f, 0.9f, 0.4f, back)
-            for (i in 0 until 11) pine(w * (i + 0.5f) / 11, h * (0.84f + 0.03f * rnd(i, 5)), h * (0.26f + 0.12f * rnd(i, 6)), mid)
+            val far = (11 * wide).toInt(); val near = (6 * wide).toInt()
+            for (i in 0 until far) pine(w * (i + 0.5f) / far, h * (0.84f + 0.03f * rnd(i, 5)), h * (0.26f + 0.12f * rnd(i, 6)), mid)
             wave(0.84f, 0.03f, 1.2f, 2f, mid)
-            for (i in 0 until 6) pine(w * (i + 0.2f + 0.6f * rnd(i, 7)) / 6, h * 0.97f, h * (0.34f + 0.14f * rnd(i, 8)), front)
+            for (i in 0 until near) pine(w * (i + 0.2f + 0.6f * rnd(i, 7)) / near, h * 0.97f, h * (0.34f + 0.14f * rnd(i, 8)), front)
             wave(0.95f, 0.02f, 1f, 0f, front)
         }
         Scene.BLOSSOM -> {
             sun(0.72f, 0.34f, 0.13f); wave(0.68f, 0.09f, 0.9f, 0.4f, back); wave(0.82f, 0.07f, 1.2f, 2.1f, mid); wave(0.93f, 0.04f, 1f, 4f, front)
-            for (i in 0 until 22) {
+            if (sky) for (i in 0 until 22) {
                 val at = Offset(w * rnd(i, 1), h * 0.85f * rnd(i, 2))
                 rotate(360f * rnd(i, 3), at) { drawOval((if (i % 3 != 0) light else mid).copy(alpha = 0.55f + 0.4f * rnd(i, 5)), at - Offset(h * 0.028f, h * 0.015f), Size(h * 0.056f, h * 0.03f)) }
             }

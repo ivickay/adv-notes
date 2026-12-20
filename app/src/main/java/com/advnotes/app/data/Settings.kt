@@ -115,6 +115,8 @@ data class AppSettings(
     val appName: String = DEFAULT_NAME,
     /** Folders and notebooks as rows with their full names instead of pictures. */
     val listView: Boolean = false,
+    /** The theme's landscape behind pages, tabs and screens. */
+    val scenery: Boolean = true,
 )
 
 /**
@@ -193,6 +195,7 @@ class SettingsStore(context: Context) {
         myToolsAt = prefs.getFloat("myToolsAt", 0.45f),
         appName = prefs.getString("appName", null) ?: DEFAULT_NAME,
         listView = prefs.getBoolean("listView", false),
+        scenery = prefs.getBoolean("scenery", true),
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -235,6 +238,7 @@ class SettingsStore(context: Context) {
             .putFloat("myToolsAt", s.myToolsAt)
             .putString("appName", s.appName)
             .putBoolean("listView", s.listView)
+            .putBoolean("scenery", s.scenery)
             .apply()
         _state.value = s
     }

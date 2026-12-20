@@ -225,8 +225,11 @@ fun LibraryScreen(
 
     val cs = MaterialTheme.colorScheme; val rows = settings.listView
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(cs.surfaceContainer).onGloballyPositioned { origin = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero) }.windowInsetsPadding(WindowInsets.systemBars)) {
-        val wide = maxWidth >= 600.dp; val side = if (maxWidth >= 1000.dp) 260.dp else 224.dp
+    val plain = LocalScenery.current == null
+    val full = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val bar = if (full >= 1000.dp) 260.dp else if (full >= 600.dp) 224.dp else 0.dp
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (plain) Modifier.background(cs.surfaceContainer) else Modifier.scenery(bar)).onGloballyPositioned { origin = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero) }.windowInsetsPadding(WindowInsets.systemBars)) {
+        val wide = bar > 0.dp; val side = bar
         Row(Modifier.fillMaxSize()) {
             if (wide) Column(Modifier.width(side).fillMaxHeight()) {
                 Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -237,10 +240,10 @@ fun LibraryScreen(
                 SideItem(L.Search, tr("Search"), searching) { searching = true; picked = null }
                 SideItem(L.Home, tr("Home"), !searching || drag.over == "", drag.place(null)) { go(null) }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().heightIn(max = 190.dp).aspectRatio(1.35f)) }
+                    if (plain) LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().heightIn(max = 190.dp).aspectRatio(1.35f)) }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxHeight().background(cs.surface)) {
+            Box(Modifier.weight(1f).fillMaxHeight().then(if (plain) Modifier.background(cs.surface) else Modifier)) {
                 Column(Modifier.fillMaxSize()) {
                     if (picked != null) PageHeader(trn(picked!!.size, "{0} selected", "{0} selected"), onBack = { picked = null }) {
                         TextButton({ picked = shown.map { "n:" + it.id }.toSet() + shownFolders.map { "f:" + it.id } }) { Text(tr("Select all")) }

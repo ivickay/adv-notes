@@ -102,8 +102,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
     )
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("look") }
     androidx.compose.foundation.layout.BoxWithConstraints(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).windowInsetsPadding(WindowInsets.systemBars),
+        Modifier.fillMaxSize().then(if (LocalScenery.current == null) Modifier.background(MaterialTheme.colorScheme.surfaceContainer) else Modifier.scenery(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720) 236.dp else 0.dp)).windowInsetsPadding(WindowInsets.systemBars),
     ) {
+        val plain = LocalScenery.current == null
         // Wide enough: the pages of the settings on the left, one at a time on the right. Otherwise one long list.
         val wide = maxWidth >= 720.dp
         val now = if (sections.any { it.first == section }) section else "look"
@@ -112,9 +113,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
         if (wide) Column(Modifier.width(236.dp).fillMaxHeight()) {
             PageHeader(tr("Settings"), onBack)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { sections.forEach { (id, label, icon) -> SideItem(icon, label, now == id) { section = id } } }
-            LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().height(130.dp)) }
+            if (plain) LocalAppTheme.current?.let { ThemeScene(it, Modifier.fillMaxWidth().height(130.dp)) }
         }
-        Column(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.weight(1f).fillMaxHeight().then(if (plain) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)) {
         if (!wide) PageHeader(tr("Settings"), onBack)
         key(if (wide) now else "") { Column(
             Modifier
@@ -146,6 +147,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
                     Modifier.fillMaxWidth(), label = { Text(tr("Name on the home screen")) }, singleLine = true,
                 )
                 ThemePicker()
+                SwitchRow(tr("Scenery"), tr("The theme's landscape behind your pages, on the tabs and around the app."), s.scenery) { v -> app.settings.update { it.copy(scenery = v) } }
                 FieldLabel(tr("Font"))
                 APP_FONTS.forEach { (key, name, family) ->
                     Row(

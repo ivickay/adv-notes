@@ -569,6 +569,16 @@ class InkCanvasView(context: Context) : View(context) {
     /** Background around the page; set from the app theme. */
     var themeDeskColor: Int? = null
         set(value) { if (field != value) { field = value; layerDirty = true; invalidate() } }
+    /** Theme whose landscape lies behind the pages instead of a plain colour. */
+    var scenery: com.advnotes.app.ui.AppTheme? = null
+        set(value) { if (field !== value) { field = value; backdrop = null; layerDirty = true; invalidate() } }
+    private var backdrop: Bitmap? = null
+    private fun backdrop(t: com.advnotes.app.ui.AppTheme): Bitmap? {
+        // While a split is being dragged the picture only stretches along.
+        backdrop?.let { if ((it.width == width && it.height == height) || resizing) return it }
+        if (width <= 0 || height <= 0) return null
+        return runCatching { com.advnotes.app.ui.Scenery.desk(t, width, height, density) }.getOrNull().also { backdrop = it }
+    }
     private val deskColor get() = themeDeskColor ?: if (paperColor.dark) 0xFF0E0F12.toInt() else 0xFFE4E6EB.toInt()
 
     /** Space taken by floating UI (the toolbar pill) on each side, in px; the page starts clear of it. */
@@ -796,7 +806,9 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun drawScene(c: Canvas, pageToDraw: Page, forLayer: Boolean = false) {
-        c.drawColor(deskColor)
+        val back = scenery?.let { backdrop(it) }
+        if (back == null) c.drawColor(deskColor) else if (back.width == width && back.height == height) c.drawBitmap(back, 0f, 0f, null)
+        else c.drawBitmap(back, null, android.graphics.Rect(0, 0, width, height), null)
         if (continuous) {
             var i = at - 1
             sheetsShown = 1

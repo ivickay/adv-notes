@@ -384,6 +384,7 @@ fun EditorScreen(
         },
     ) { pad ->
         val deskColor = MaterialTheme.colorScheme.surface.toArgb()
+        val scenery = com.advnotes.app.ui.LocalScenery.current
         val panelLeft = settings.panelSide == "LEFT"
         var area by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
         var panelDragAt by remember { mutableStateOf<Offset?>(null) } // panel being dragged
@@ -485,7 +486,7 @@ fun EditorScreen(
                             if (nb != null && slotPage != null) {
                                 val pageChanged = v.tag != slotPage.id
                                 v.notebookId = nb.id
-                                v.themeDeskColor = deskColor
+                                v.themeDeskColor = deskColor; v.scenery = scenery
                                 v.paperStyle = nb.paper
                                 v.paperColor = nb.paperColor
                                 v.continuous = nav == "VERTICAL"

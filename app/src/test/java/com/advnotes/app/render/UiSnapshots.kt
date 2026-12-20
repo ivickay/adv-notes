@@ -473,6 +473,28 @@ class UiSnapshots {
         app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean") }
     }
 
+    /** Every theme's scenery behind a page, its tabs and the home screen. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun scenery() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, myToolsEdge = "TOP", toolbarDock = "RIGHT", editorTheme = "forest") }
+        val ids = runBlocking { listOf("Boolean Algebra", "Chapter 10", "Exam 2024").map { app.repo.save(Notebook(title = it, paper = PaperStyle.LEGAL)).id } }
+        rule.waitForIdle(); settle()
+        for (t in com.advnotes.app.ui.APP_THEMES) { app.settings.update { it.copy(editorTheme = t.key) }; settle(); snap("170_home_${t.key}") }
+        rule.onNodeWithContentDescriptionCompat("Settings"); settle(); snap("174_settings")
+        rule.onNodeWithContentDescriptionCompat("Back"); settle()
+        rule.onNodeWithText("Chapter 10").performClick(); settle()
+        rule.runOnUiThread { app.workspace.open(ids[0]); app.workspace.open(ids[2]); app.workspace.open(ids[1]) }; settle()
+        for (t in com.advnotes.app.ui.APP_THEMES) { app.settings.update { it.copy(editorTheme = t.key) }; settle(); snap("171_desk_${t.key}") }
+        for (k in listOf("forest", "midnight")) com.advnotes.app.ui.Scenery.desk(com.advnotes.app.ui.APP_THEMES.first { it.key == k }, 2400, 1500, 2f, night = true)
+            .let { b -> File("build/snapshots/173_night_$k.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        // Off means off: one plain colour again.
+        app.settings.update { it.copy(editorTheme = "forest", scenery = false) }; settle()
+        val v = rule.runOnUiThread { app.workspace.panes[ids[1]]!!.canvases[0]!! }
+        assertTrue(v.scenery == null); snap("172_plain")
+        app.settings.update { it.copy(toolbarDock = "TOP", editorTheme = "ocean", scenery = true, myToolsEdge = "LEFT") }
+    }
+
     /** Home as pictures and as a list that has room for whole names. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun homeAsAList() {

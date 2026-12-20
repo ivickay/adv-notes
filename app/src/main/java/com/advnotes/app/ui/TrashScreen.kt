@@ -61,8 +61,10 @@ fun TrashScreen(onBack: () -> Unit) {
     var emptying by remember { mutableStateOf(false) }
 
     Scaffold(
+        modifier = Modifier.scenery(), containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text(tr("Trash")) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(L.ArrowBack, tr("Back")) } },
                 actions = { if (trashed.isNotEmpty()) TextButton(onClick = { emptying = true }) { Text(tr("Empty trash")) } },

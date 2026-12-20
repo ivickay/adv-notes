@@ -56,7 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -486,7 +486,7 @@ private val TabShape = object : androidx.compose.ui.graphics.Shape {
 
 /**
  * The open notebooks as the dividers of a ring binder, all equally wide and together filling the bar: the one in
- * front runs into [below], what is under the bar, and the others stand darker behind it. Drag a tab sideways to another place,
+ * front has the colour of [below], what is under the bar, and the others stand darker behind it. Drag a tab sideways to another place,
  * or down onto the page to open it beside the current one.
  */
 @Composable
@@ -509,14 +509,17 @@ private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, 
                 val title = titles[id].orEmpty()
                 val on = id == ws.focused; val visible = on || id == ws.first || id == ws.second
                 val c = MaterialTheme.colorScheme
-                val paper = if (on) c.primary else androidx.compose.ui.graphics.lerp(c.surfaceContainer, c.primary, if (visible) 0.42f else 0.26f)
-                val ink = if (on) c.onPrimary else if (paper.luminance() > 0.35f) Color(0xFF1A1A1A) else Color.White
+                // Darker than the bar, so that the one in front and the page area are one piece.
+                val dim = if (c.onSurface.luminance() > 0.5f) Color.Black else c.onSurface
+                val paper = if (on) below else if (visible) androidx.compose.ui.graphics.lerp(below, c.surfaceContainer, 0.6f) else androidx.compose.ui.graphics.lerp(c.surfaceContainer, dim, 0.16f)
+                val ink = if (on) c.primary else c.onSurface.copy(alpha = if (visible) 1f else 0.82f)
+                val theme = com.advnotes.app.ui.LocalScenery.current
+                val growth = if (c.onSurface.luminance() > 0.5f) androidx.compose.ui.graphics.lerp(paper, Color.Black, if (on) 0.2f else 0.26f) else androidx.compose.ui.graphics.lerp(paper, c.onSurface, 0.13f)
                 val lift by androidx.compose.animation.core.animateDpAsState(if (on || held != null) 4.dp else 9.dp, label = "tab lift")
                 Row(
                     Modifier.offset { IntOffset((left - flare).roundToInt(), 0) }.zIndex(if (held != null) 3f else if (on) 2f else if (visible) 1f else 0f)
-                        .width(with(density) { (width + 2 * flare).toDp() }).fillMaxHeight().padding(top = lift).shadow(if (on) 5.dp else 2.dp, TabShape, clip = false).clip(TabShape)
-                        // Solid behind the name, then running out into the page below.
-                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to paper, (if (on) 0.6f else 0.7f) to paper, 1f to if (on) below else androidx.compose.ui.graphics.lerp(paper, c.surfaceContainer, 0.75f)))
+                        .width(with(density) { (width + 2 * flare).toDp() }).fillMaxHeight().padding(top = lift).clip(TabShape).background(paper)
+                        .drawBehind { if (theme != null) with(com.advnotes.app.ui.Scenery) { foot(theme, growth, id.hashCode().and(0xFF)) } }
                         .onGloballyPositioned { at = it }
                         .clickable { ws.show(id) }
                         .pointerInput(id) {
@@ -544,7 +547,7 @@ private fun androidx.compose.foundation.layout.RowScope.TabStrip(ws: Workspace, 
                     val roomy = step > with(density) { 92.dp.toPx() }
                     // In a split view the tab shows which half is its own.
                     if (visible && ws.second != null && roomy) HalfPicture(first = id == ws.first, stacked = ws.stacked, ink)
-                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink)
+                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = ink, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.Bold else null)
                     if (roomy || on) IconButton({ onClose(id) }, Modifier.size(34.dp)) { Icon(L.Close, tr("Close {0}", title), Modifier.size(15.dp), tint = ink) }
                 }
             }

@@ -176,7 +176,7 @@ fun AdvNotesTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    androidx.compose.runtime.CompositionLocalProvider(LocalAppDark provides dark, LocalAppTheme provides theme) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppDark provides dark, LocalAppTheme provides theme, LocalScenery provides theme.takeIf { settings.scenery }) {
         MaterialTheme(colorScheme = scheme, typography = appTypography(family), shapes = AppShapes, content = content)
     }
 }
