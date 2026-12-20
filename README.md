@@ -1,25 +1,89 @@
-# Adv Notes
+<div align="center">
 
-A notebook-style handwriting app for Android, built for the S Pen. It has an AI solver for math, physics and chemistry, handwriting-to-text, imports from other note apps, and a side panel of tools (scientific calculator, PDF reader, AI chat) that anyone can extend.
+# Adv Notes AI
 
-<p>
-<img src="docs/screenshots/03_editor_ink.png" width="240">
-<img src="docs/screenshots/04_editor_lasso.png" width="240">
-<img src="docs/screenshots/05_ai_sheet.png" width="240">
-</p>
+**A handwriting notebook for Android tablets and the S Pen, with an AI lasso that marks your work.**
 
-On a tablet: two pages side by side with a picture placed on the page, tool options that pop out from the toolbar, and the page list.
+Circle a question and the answer appears in handwriting. Circle your own answer and get a ✓, a ★ or a red circle.<br>
+Circuit stickers that snap together, themes with a landscape behind your pages, tabs, split view and a one-tap Google Drive backup.
 
-<p>
-<img src="docs/screenshots/31_two_pages_with_picture.png" width="420">
-<img src="docs/screenshots/32_pen_options_popout.png" width="420">
-</p>
-<p>
-<img src="docs/screenshots/33_shape_options.png" width="420">
-<img src="docs/screenshots/34_page_list.png" width="420">
-</p>
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
+![S Pen](https://img.shields.io/badge/made%20for-S%20Pen-1428A0)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
-## Features
+<img src="docs/readme/hero.jpg" width="900" alt="A notebook with a circuit drawn from stickers, in the Forest theme">
+
+</div>
+
+## ✨ Highlights
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🪄 The AI lasso
+Circle a question to have it solved **in handwriting on the page**, with the diagrams it needs. Circle your own working and it checks it: a tick, a gold star with a burst of confetti, or a red circle around the line that went wrong. When it's done, the lasso hands you back the pen you were using.
+
+</td>
+<td width="50%"><img src="docs/readme/celebration.gif" alt="A gold star and confetti for a right answer"><br><img src="docs/readme/ai_mistake.jpg" width="100%" alt="A red circle around a wrong answer"></td>
+</tr>
+<tr>
+<td><img src="docs/readme/parts.jpg" alt="All circuit stickers"><img src="docs/readme/circuit_ui.jpg" alt="A circuit built with stickers"></td>
+<td valign="top">
+
+### ⚡ Circuit stickers that snap
+37 parts drawn to one scale: resistors, capacitors, inductors, sources, meters, diodes, transistors, an op-amp, a transformer and all seven logic gates. Tap a part's free end to add the next one, pull the pen to turn a corner, and a wire closes the loop. The ends click together, the parts stay one piece when you move, turn or erase them, and anything you draw can be saved as a sticker of your own.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🌲 Themes with scenery
+Fourteen themes, each with its own landscape behind your pages and along your notebook tabs: forests, mountains, dunes, falling blossom, waves. The sun turns into a moon and stars after six in the evening. It's drawn once and reused, so scrolling stays smooth, and it can be turned off.
+
+</td>
+<td><img src="docs/readme/home_forest.jpg" width="49%"> <img src="docs/readme/home_sakura.jpg" width="49%"><br><img src="docs/readme/home_twilight.jpg" width="49%"> <img src="docs/readme/home_sunset.jpg" width="49%"></td>
+</tr>
+<tr>
+<td><img src="docs/readme/split.jpg" alt="Two notebooks side by side"><img src="docs/readme/pages.jpg" alt="The page manager"></td>
+<td valign="top">
+
+### 🗂️ Tabs, split view and folders
+Open notebooks sit as tabs, like dividers in a ring binder; drag one aside to work in two side by side, and drag questions from one into the other. Folders go 15 deep, notebooks and folders can be shown as pictures or as a list with their full names, and a page manager lets you reorder, rotate and lock pages.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🎨 Five colours, seventeen palettes
+Five colours beside the pen, five beside the highlighter. Tap the one in use to fine-tune it; keep extra colours in the picker; swap all five at once with a palette (Blueprint, Autumn, Neon, Pastel, Resistor bands, …) or keep your own.
+
+</td>
+<td><img src="docs/readme/palettes.jpg" alt="Colour palettes"></td>
+</tr>
+</table>
+
+### 📥 Bring your notes, keep them safe
+- **StarNote import:** single `.note` files or a whole backup, with your folders, handwriting that stays editable, shapes, typed text, pictures, tables, PDFs and papers.
+- Also imports PDFs, images, Samsung Notes and Xournal++.
+- **Google Drive backup:** only what changed goes up, an interrupted backup carries on where it stopped, it keeps going in the background, and it never deletes anything on the tablet. *Restore* brings everything back on a new device.
+
+### 🧰 And everything from Adv Notes
+A scientific calculator (fx-991CEX feature set), a PDF reader, AI chat, handwriting to text, search inside handwriting, a timetable with exam reminders, class recordings, linked pages, practice tests and Python on the device. See [everything else](#everything-else) below.
+
+## 🙏 Built on
+
+This is a fork of **[moondotgz/adv-notes](https://github.com/moondotgz/adv-notes)** (MIT), which did the hard groundwork: the pen engine, the PDF reader, the calculator and the AI plumbing. This fork adds the AI lasso, stickers, scenery, the new tabs and toolbar, StarNote import and the Drive backup.
+
+## Everything else
+
+<details>
+<summary>The full feature list</summary>
+
+### Writing and notebooks
 
 **Writing**
 - Pressure-sensitive pen (S Pen / any active stylus) with an adjustable pressure curve. Strokes are smoothed, variable-width outlines.
@@ -30,7 +94,7 @@ On a tablet: two pages side by side with a picture placed on the page, tool opti
 - Lasso: select ink and text, then move, resize (corner handle), duplicate, recolour, delete or **Solve**.
 - Text boxes; undo/redo; pinch to zoom, two fingers to pan, double-tap to fit.
 - Palm rejection: in *Auto* mode fingers draw until a pen is seen, after which fingers only scroll and zoom.
-- Movable toolbar: drag its ⠿ handle to the top, bottom, left or right edge (icons stay centred). The tools panel can sit left or right of the page: drag or tap its handle.
+- Movable toolbar: hold it and pull it to the top, bottom, left or right edge (icons stay centred). The tools panel can sit left or right of the page: drag or tap its handle.
 
 **Notebooks**
 - Paper styles: Plain, Narrow grid (5 mm), Grid (7 mm), Dotted, **Oxford** (7 mm ruling, header band, red margin), College ruled, Wide ruled, Cornell, Isometric. Paper colours: white, cream, mint and dark. You can set the style per notebook or per page.
@@ -78,10 +142,10 @@ Imported PDFs and images sync to Google Drive with the notebook.
 
 Each provider has a ↻ button that loads its model list, plus a *Test connection* button. API keys and tokens are stored in EncryptedSharedPreferences (Android Keystore).
 
-**Google Drive sync.** Notebooks sync two-way with an "Adv Notes" folder in your Drive, using the narrow `drive.file` scope. Sync runs automatically every hour and after you close a notebook. If a notebook was edited on two devices, you get a "(conflict copy)" instead of losing edits. Local deletions propagate.
+**Google Drive backup.** Everything goes to an "Adv Notes backup" folder in your Drive, using the narrow `drive.file` scope: notebooks, their PDFs and pictures, folders, stickers, colours and settings. Only what changed is uploaded, an interrupted backup carries on where it stopped, and a backup never deletes anything on the device. *Restore* brings it all back on a new tablet.
 
 
-## Study features (2.0)
+### Study features (2.0)
 
 - **Timetable everywhere.** The Timetable tool from the store (lesson times, subjects, rooms, exams and homework) also drives the app:
   - opening the app during a lesson offers that subject's notebook: continue, or start a page titled with the subject and date;
@@ -96,7 +160,7 @@ Each provider has a ↻ button that loads its model list, plus a *Test connectio
 
 All of these can be turned off in *Settings → Study* (or by turning off AI features).
 
-## AI tools (MCP and Python)
+### AI tools (MCP and Python)
 
 The solver and the AI chat can call tools instead of working things out by hand (OpenAI-compatible, Anthropic, ChatGPT and Claude sign-ins):
 
@@ -104,13 +168,16 @@ The solver and the AI chat can call tools instead of working things out by hand 
 - **Remote MCP servers** over Streamable HTTP, added from a curated list (`mcp/index.json` in the tools repo: DeepWiki, Context7, Hugging Face, AWS Knowledge, Microsoft Learn, GitHub, …) or by URL, with an optional bearer token.
 - **Developer mode** (Settings → About): logs of AI requests, tool calls, MCP traffic and Python, a Python console, an MCP inspector to list and call tools, and the code/output behind every tool chip in the chat and solver.
 
-## Appearance
+### Appearance
 
 Settings → Appearance: light, dark or system theme; your wallpaper colours, a preset or any custom colour; editor themes (Monokai, Dracula, Rosé Pine, Nord, Gruvbox, Catppuccin, Solarized, Tokyo Night, One Dark); and a choice of fonts (system, serif, and the bundled Nunito, Lora, Atkinson Hyperlegible, Lexend, Caveat and JetBrains Mono, all under the SIL Open Font License, see `app/src/main/assets/licenses/fonts`).
 
-## Languages
+### Languages
 
 English and Brazilian Portuguese (machine-translated). Pick one under **Settings → Language**; it follows the phone's language by default. Adding a language is a single JSON file, see [docs/TRANSLATING.md](docs/TRANSLATING.md).
+
+
+</details>
 
 ## Building
 
@@ -146,8 +213,8 @@ app/src/main/java/com/advnotes/app/
   ink/      InkCanvasView (input, tools, viewport), StrokeRenderer, PaperRenderer, Shapes, Geometry
   editor/   EditorScreen + EditorViewModel (undo/redo, pages, AI sheet)
   ai/       provider clients (SSE streaming), ChatGPT / Claude Code OAuth, llama.cpp bridge, model downloads
-  sync/     Google Drive two-way sync (notebooks + imported files) + WorkManager job
-  importer/ PDF, image, Samsung Notes (.sdocx) and Xournal++ (.xopp) import
+  sync/     Google Drive backup and restore + WorkManager job
+  importer/ PDF, image, StarNote (.note), Samsung Notes (.sdocx) and Xournal++ (.xopp) import
   tools/    side panel, tool framework (native + web tools, JS bridge), calculator, AI chat
   data/     JSON notebook storage, settings / encrypted secrets
   ui/       library, settings, theme

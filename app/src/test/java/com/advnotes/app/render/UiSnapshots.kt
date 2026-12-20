@@ -423,6 +423,36 @@ class UiSnapshots {
         assertEquals(1, runBlocking { app.repo.load(id) }!!.pages[0].locked.size)
     }
 
+    /** Pictures for the project page: neutral names, a few themes, a circuit built from stickers. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun readmeShots() {
+        val app = AdvNotesApp.instance
+        app.settings.update { it.copy(appName = "My Notes", pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT", editorTheme = "forest") }
+        val k = 2.2f
+        fun part(p: String, x: Float, y: Float, q: Int = 0) = com.advnotes.app.ink.Stickers.make(p, 80f * k, 0xFF1A1A1A.toInt(), 3.2f, q).map { it.translated(x, y) }
+        // A loop: source on the left, resistor and inductor along the top, capacitor down the right, lamp back along the bottom.
+        val x0 = 260f; val y0 = 380f; val l = 80f * k
+        val circuit = part("AC_SOURCE", x0, y0 + l / 2, 1) + part("RESISTOR", x0 + l / 2, y0) + part("INDUCTOR", x0 + 1.5f * l, y0) +
+            part("CAPACITOR", x0 + 2 * l, y0 + l / 2, 1) + part("LAMP", x0 + 1.5f * l, y0 + l) + part("WIRE", x0 + l / 2, y0 + l) +
+            part("AMMETER", x0 + 2 * l + l / 2, y0, 0).let { emptyList() }
+        val folders = listOf("Circuits and Systems", "Engineering Maths", "Thermodynamics").mapIndexed { i, n -> com.advnotes.app.model.Folder(name = n, color = listOf(0xFF3FA66B, 0xFFE0A030, 0xFF4A7BE0)[i].toInt()) }
+        runBlocking {
+            app.repo.updateFolders { folders }
+            listOf("Lab report", "Formula sheet", "Revision plan").forEach { app.repo.save(Notebook(title = it, paper = PaperStyle.GRID)) }
+        }
+        val id = runBlocking { app.repo.save(Notebook(title = "RLC circuits", paper = PaperStyle.LEGAL, pages = listOf(com.advnotes.app.model.Page(strokes = circuit)))).id }
+        val others = runBlocking { listOf("Fourier series", "Heat engines").map { app.repo.save(Notebook(title = it, paper = PaperStyle.GRID)).id } }
+        rule.waitForIdle(); settle()
+        for (t in listOf("forest", "sakura", "twilight", "sunset")) { app.settings.update { it.copy(editorTheme = t) }; settle(); snap("readme_home_$t") }
+        app.settings.update { it.copy(editorTheme = "forest", listView = true) }; settle(); snap("readme_list")
+        app.settings.update { it.copy(listView = false) }; settle()
+        rule.onNodeWithText("Lab report").performClick(); settle()
+        rule.runOnUiThread { others.forEach { app.workspace.open(it) }; app.workspace.open(id) }; settle()
+        for (t in listOf("forest", "twilight", "ocean")) { app.settings.update { it.copy(editorTheme = t) }; settle(); snap("readme_desk_$t") }
+        app.settings.update { it.copy(appName = com.advnotes.app.data.DEFAULT_NAME, toolbarDock = "TOP", editorTheme = "ocean") }
+        runBlocking { app.repo.updateFolders { emptyList() } }
+    }
+
     /** Circuit parts: pick one, tap the page, tap its end for the next; select, turn and erase them whole. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun stickers() {
