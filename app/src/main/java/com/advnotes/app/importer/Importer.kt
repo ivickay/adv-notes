@@ -25,7 +25,7 @@ class ImportException(message: String) : Exception(message)
 
 /** What a file turned out to be. */
 enum class ImportFormat(private val en: String) {
-    PDF("PDF"), IMAGE("Image"), SAMSUNG_NOTES("Samsung Notes"), XOURNAL("Xournal++"),
+    PDF("PDF"), IMAGE("Image"), SAMSUNG_NOTES("Samsung Notes"), XOURNAL("Xournal++"), STARNOTE("StarNote"),
 ;
     /** Shown to the user, in the app language. */
     val label: String get() = tr(en)
@@ -41,6 +41,7 @@ data class PdfImportOptions(val paper: PaperStyle = PaperStyle.PLAIN, val lockPa
  *    page background you can write on.
  *  - Images (PNG/JPEG/WebP): one page per image.
  *  - Samsung Notes `.sdocx`: handwriting imported as editable strokes.
+ *  - StarNote `.note`: ink, shapes, text, pictures and PDFs, one note or a backup with its folders (see [StarNotes]).
  *  - Xournal++ `.xopp`: strokes (with pressure), highlighter and text.
  */
 class Importer(private val context: Context, private val repo: NotebookRepository) {
@@ -53,7 +54,66 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
      * Files shared in from another app: images go together into one notebook, every other file
      * (PDF, .sdocx, .xopp) into its own. One bad file doesn't stop the rest.
      */
-    suspend fun importShared(uris: List<Uri>, pdf: PdfImportOptions? = null): SharedResult {
+    /** What a long import is busy with, for the progress dialog: how many notes are done, of how many. */
+    val progress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
+
+    private suspend fun isStarNote(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val h = header(uri)
+        if (h.size < 4 || h[0] != 0x50.toByte() || h[1] != 0x4B.toByte()) return@withContext false
+        // Its first entries already tell, without copying hundreds of megabytes.
+        runCatching {
+            context.contentResolver.openInputStream(uri)!!.buffered().use { i -> java.util.zip.ZipInputStream(i).use { z ->
+                generateSequence { z.nextEntry }.take(400).any { e -> e.name.let { n -> n.endsWith("note_tree") || n.contains("/note/pb/") || n.contains("/virtual/doc/") || n.endsWith("#points") } }
+            } }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * StarNote files, one or many: every note becomes a notebook in the folder it was in (made below [into] where
+     * needed). When a note comes more than once, the newest is taken.
+     */
+    private suspend fun importStarNotes(uris: List<Uri>, into: String?, done: MutableList<Result>, errors: MutableList<String>) = withContext(Dispatchers.IO) {
+        val files = ArrayList<File>()
+        try {
+            val open = uris.mapNotNull { u -> runCatching { StarNotes(copyToTemp(u).file.also { files += it }) }.onFailure { errors += (displayName(u) ?: "A file") + ": " + (it.message ?: "import failed") }.getOrNull() }
+            val all = open.flatMap { b -> b.notes.map { b to it } }.groupBy { it.second.id }.map { (_, l) -> l.maxBy { it.second.modified } }
+            if (all.isEmpty() && errors.isEmpty()) errors += "No notes were found in this file."
+            val dirs = HashMap<String, StarNotes.Dir>().apply { open.forEach { putAll(it.folders) } }
+            val placed = HashMap<String, String?>()
+            suspend fun place(id: String?, depth: Int = 0): String? {
+                val d = dirs[id] ?: return into
+                if (id in placed) return placed[id]
+                val parent = if (depth > com.advnotes.app.model.MAX_FOLDER_DEPTH) into else place(d.parent, depth + 1)
+                val tree = com.advnotes.app.model.FolderTree(repo.folders.value)
+                val name = d.name.ifBlank { "StarNote" }
+                val have = tree.children(parent).firstOrNull { it.name.equals(name, ignoreCase = true) }
+                val to = have?.id ?: if (!tree.canCreateIn(parent)) parent else com.advnotes.app.model.Folder(name = name, parent = parent, color = d.color).also { f -> repo.updateFolders { it + f } }.id
+                placed[id!!] = to
+                return to
+            }
+            all.forEachIndexed { i, (b, n) ->
+                progress.value = i to all.size
+                kotlinx.coroutines.currentCoroutineContext().let { c -> if (c[kotlinx.coroutines.Job]?.isActive == false) throw kotlinx.coroutines.CancellationException() }
+                try {
+                    val id = newId()
+                    val (nb, warnings) = b.read(n, id) { repo.assetFile(id, it) }
+                    done += Result(repo.save(nb.copy(folder = place(n.folder)), touch = false), ImportFormat.STARNOTE, warnings)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Throwable) { errors += n.title + ": " + (e.message ?: "import failed") }
+            }
+            open.forEach { it.close() }
+        } finally { progress.value = null; files.forEach { it.delete() } }
+    }
+
+    suspend fun importShared(uris: List<Uri>, pdf: PdfImportOptions? = null, into: String? = null): SharedResult {
+        val (star, rest) = uris.partition { isStarNote(it) }
+        if (star.isNotEmpty()) {
+            val done = ArrayList<Result>(); val errors = ArrayList<String>()
+            importStarNotes(star, into, done, errors)
+            if (rest.isEmpty()) return SharedResult(done, errors)
+            val more = importShared(rest, pdf, into)
+            return SharedResult(done + more.notebooks, errors + more.errors)
+        }
         val (images, others) = uris.partition { isImage(it) }
         val groups = (if (images.isNotEmpty()) listOf(images) else emptyList()) + others.map { listOf(it) }
         val done = ArrayList<Result>()
@@ -113,9 +173,11 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
                 ImportFormat.PDF -> importPdf(id, title, first.file, pdf ?: PdfImportOptions())
                 ImportFormat.IMAGE -> importImages(id, title, tmp.map { it.file })
                 ImportFormat.SAMSUNG_NOTES -> SamsungNotes.import(id, title, first.file)
+                // Into an open notebook: the pages of a single note.
+                ImportFormat.STARNOTE -> StarNotes(first.file).use { b -> b.read(b.notes.singleOrNull() ?: throw ImportException("This is a backup of several notes. Import it from the notebooks screen."), id) { repo.assetFile(id, it) } }
                 ImportFormat.XOURNAL -> Xournal.import(id, title, openXopp(first.file))
                 null -> throw ImportException(
-                    "Unsupported file. You can import PDFs, images, Samsung Notes (.sdocx) and Xournal++ (.xopp)."
+                    "Unsupported file. You can import PDFs, images, StarNote (.note), Samsung Notes (.sdocx) and Xournal++ (.xopp)."
                 )
             }
             Result(res.first, fmt, res.second)
@@ -195,7 +257,7 @@ class Importer(private val context: Context, private val repo: NotebookRepositor
                 starts(0x1F, 0x8B) -> ImportFormat.XOURNAL                                 // gzip (.xopp)
                 starts(0x50, 0x4B) -> runCatching {
                     ZipFile(f).use { z ->
-                        if (z.entries().asSequence().any { it.name.endsWith(".page") }) ImportFormat.SAMSUNG_NOTES else null
+                        if (z.entries().asSequence().any { it.name.endsWith(".page") }) ImportFormat.SAMSUNG_NOTES else if (StarNotes.isStarNote(z)) ImportFormat.STARNOTE else null
                     }
                 }.getOrNull()
                 String(head, 0, n).trimStart().startsWith("<?xml") -> ImportFormat.XOURNAL

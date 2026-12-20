@@ -12,7 +12,7 @@ object TextFonts {
     fun typeface(key: String): Typeface = cache.getOrPut(key) {
         val res = when (key) {
             "NUNITO" -> R.font.nunito; "LORA" -> R.font.lora; "ATKINSON" -> R.font.atkinson_regular
-            "LEXEND" -> R.font.lexend; "CAVEAT" -> R.font.caveat; "MONO" -> R.font.jetbrains_mono
+            "LEXEND" -> R.font.lexend; "CAVEAT" -> R.font.caveat; "SRIRACHA" -> R.font.sriracha; "MONO" -> R.font.jetbrains_mono
             else -> 0
         }
         when {

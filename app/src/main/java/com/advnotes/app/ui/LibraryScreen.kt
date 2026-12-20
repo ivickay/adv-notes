@@ -110,9 +110,9 @@ fun LibraryScreen(
     suspend fun runImport(uris: List<android.net.Uri>, pdf: com.advnotes.app.importer.PdfImportOptions?, done: () -> Unit) {
         importing = true
         try {
-            val result = app.importer.importShared(uris, pdf)
+            val result = app.importer.importShared(uris, pdf, importInto)
             // Imported while in a folder: that is where they belong.
-            importInto?.let { f -> app.repo.moveTo(result.notebooks.map { it.notebook.id }, f) }
+            importInto?.let { f -> app.repo.moveTo(result.notebooks.filter { it.notebook.folder == null }.map { it.notebook.id }, f) }
             done()
             when {
                 result.notebooks.isEmpty() -> snackbar.showSnackbar(result.errors.firstOrNull() ?: "Import failed")
@@ -261,7 +261,7 @@ fun LibraryScreen(
                         if (!wide) { BarButton(L.Search, tr("Search")) { searching = !searching }; BarButton(L.Trash, tr("Trash"), onClick = onTrash); BarButton(L.Gear, tr("Settings"), onClick = onSettings) }
                         BarButton(if (byName) L.Sort else L.Recent, if (byName) tr("Sorted by name") else tr("Newest first")) { byName = !byName }
                         if (notebooks.isNotEmpty() || folders.isNotEmpty()) BarButton(L.Select, tr("Select several")) { picked = emptySet() }
-                        BarButton(L.Import, tr("Import (PDF, images, Samsung Notes, Xournal++)"), onClick = openImport)
+                        BarButton(L.Import, tr("Import (PDF, images, StarNote, Samsung Notes, Xournal++)"), onClick = openImport)
                         if (settings.driveAccount != null) {
                             if (sync == SyncStatus.Running) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
                             else BarButton(
@@ -427,7 +427,15 @@ fun LibraryScreen(
             onDismissRequest = {},
             confirmButton = {},
             title = { Text(tr("Importing…")) },
-            text = { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            text = {
+                val at by app.importer.progress.collectAsState()
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    at?.let { (i, n) -> if (n > 1) Text(tr("Note {0} of {1}", i + 1, n)) }
+                    val (i, n) = at ?: (0 to 0)
+                    if (n > 1) androidx.compose.material3.LinearProgressIndicator({ i / n.toFloat() }, Modifier.fillMaxWidth())
+                    else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
         )
     }
     deleting?.let { s ->

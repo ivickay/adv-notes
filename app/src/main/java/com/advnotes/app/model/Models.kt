@@ -25,6 +25,7 @@ enum class PaperStyle(private val en: String) {
     WIDE_RULED("Wide ruled"),
     CORNELL("Cornell"),
     ISOMETRIC("Isometric"),
+    LEGAL("Legal pad"),
 ;
     /** Shown to the user, in the app language. */
     val label: String get() = tr(en)
@@ -109,7 +110,7 @@ data class TextBox(
     val text: String,
     val size: Float = 22f,
     val color: Int = 0xFF1A1A1A.toInt(),
-    /** Font key (SYSTEM, SERIF, NUNITO, LORA, ATKINSON, LEXEND, CAVEAT, MONO); see ink/TextFonts. */
+    /** Font key (SYSTEM, SERIF, NUNITO, LORA, ATKINSON, LEXEND, CAVEAT, SRIRACHA, MONO); see ink/TextFonts. */
     val font: String = "SYSTEM",
 ) {
     fun translated(dx: Float, dy: Float) = copy(x = x + dx, y = y + dy)

@@ -56,6 +56,12 @@ object PaperRenderer {
                 hLine(canvas, bottom, strong, 1.4f)
                 vLine(canvas, 63f * MM, strong, 1.2f, top, bottom)
             }
+            PaperStyle.LEGAL -> {
+                // StarNote's "legal documents" paper to the unit, so that notes brought over sit on their lines.
+                ruled(canvas, h, 149.75f, 33.277f, if (dark) faint else 0xFFD1D1D1.toInt(), 0.9f)
+                vLine(canvas, 135.7f, if (dark) margin else 0xFFF25A5A.toInt(), 0.9f, 0f, h)
+                vLine(canvas, 146.4f, if (dark) margin else 0xFFF25A5A.toInt(), 0.9f, 0f, h)
+            }
             PaperStyle.ISOMETRIC -> isometric(canvas, h, 6f * MM, faint)
         }
     }
