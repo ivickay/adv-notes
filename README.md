@@ -4,7 +4,7 @@
 
 **A handwriting notebook for Android tablets and the S Pen, with an AI lasso that marks your work.**
 
-Circle a question and the answer appears in handwriting. Circle your own answer and get a ✓, a ★ or a red circle.<br>
+Circle a question and the answer appears in handwriting. Circle your own answer and get a ★ or a red circle.<br>
 Themes with a landscape behind your pages, tabs, split view, a Google Drive backup and circuit stickers that snap together.
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
