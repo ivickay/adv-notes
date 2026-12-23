@@ -60,14 +60,14 @@ object AiClients {
         local: LocalLlama,
     ): AiClient =
         if (!s.state.value.aiEnabled) Disabled else when (p) {
-        ProviderType.OPENAI -> OpenAiChatClient("https://api.openai.com/v1", s.apiKey(p), s.model(p), official = true)
-        ProviderType.OPENROUTER -> OpenAiChatClient("https://openrouter.ai/api/v1", s.apiKey(p), s.model(p), official = false)
-        ProviderType.CUSTOM_OPENAI -> OpenAiChatClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false)
-        ProviderType.ANTHROPIC -> AnthropicClient("https://api.anthropic.com", s.apiKey(p), s.model(p), official = true)
-        ProviderType.CUSTOM_ANTHROPIC -> AnthropicClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false)
-        ProviderType.GEMINI -> OpenAiChatClient(Gemini.base + "/openai", s.apiKey(p), s.model(p), official = false, needsKey = true)
-        ProviderType.CHATGPT -> ChatGptCodexClient(chatGpt, s.model(p))
-        ProviderType.CLAUDE_CODE -> ClaudeCodeClient(claudeCode, s.model(p))
+        ProviderType.OPENAI -> OpenAiChatClient("https://api.openai.com/v1", s.apiKey(p), s.model(p), official = true, effort = s.effort(p))
+        ProviderType.OPENROUTER -> OpenAiChatClient("https://openrouter.ai/api/v1", s.apiKey(p), s.model(p), official = false, effort = s.effort(p))
+        ProviderType.CUSTOM_OPENAI -> OpenAiChatClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false, effort = s.effort(p))
+        ProviderType.ANTHROPIC -> AnthropicClient("https://api.anthropic.com", s.apiKey(p), s.model(p), official = true, effort = s.effort(p))
+        ProviderType.CUSTOM_ANTHROPIC -> AnthropicClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false, effort = s.effort(p))
+        ProviderType.GEMINI -> OpenAiChatClient(Gemini.base + "/openai", s.apiKey(p), s.model(p), official = false, needsKey = true, effort = s.effort(p))
+        ProviderType.CHATGPT -> ChatGptCodexClient(chatGpt, s.model(p), s.effort(p))
+        ProviderType.CLAUDE_CODE -> ClaudeCodeClient(claudeCode, s.model(p), s.effort(p))
         ProviderType.LOCAL -> local
     }
 
@@ -203,6 +203,8 @@ class OpenAiChatClient(
     private val model: String,
     private val official: Boolean,
     private val needsKey: Boolean = official,
+    /** low, medium or high; blank leaves the model's default. */
+    private val effort: String = "",
 ) : AiClient {
     override suspend fun complete(req: VisionRequest, onText: (String) -> Unit): String {
         if (baseUrl.isBlank()) throw AiException(tr("Set a base URL for this provider in Settings."))
@@ -232,6 +234,7 @@ class OpenAiChatClient(
                 // Newer OpenAI models only accept max_completion_tokens; compatible servers expect max_tokens.
                 // Gemini counts its thinking in the limit, so it needs more room.
                 put(if (official) "max_completion_tokens" else "max_tokens", if (baseUrl.startsWith(Gemini.base)) 32000 else 8000)
+                if (effort.isNotBlank()) put("reasoning_effort", effort.replace("max", "high"))
                 putJsonArray("messages") { msgs.forEach { add(it) } }
                 if (offer) putJsonArray("tools") {
                     for (tool in tools) addJsonObject {
@@ -410,6 +413,7 @@ class AnthropicClient(
     private val apiKey: String,
     private val model: String,
     private val official: Boolean,
+    private val effort: String = "",
 ) : AiClient {
     companion object {
         const val VERSION = "2026-10-21"
@@ -436,6 +440,7 @@ class AnthropicClient(
                 put("max_tokens", 16000)
                 put("stream", true)
                 put("system", req.system)
+                if (effort.isNotBlank()) putJsonObject("output_config") { put("effort", effort) }
                 if (useFallbacks) put("fallbacks", "default")
                 put("messages", messages)
                 if (tools != null) put("tools", tools)
@@ -459,7 +464,7 @@ class AnthropicClient(
  * Uses a ChatGPT Plus/Pro subscription through the Codex backend (the same endpoint the Codex CLI
  * uses after "Sign in with ChatGPT"). Unofficial: OpenAI may change it at any time.
  */
-class ChatGptCodexClient(private val auth: ChatGptAuth, private val model: String) : AiClient {
+class ChatGptCodexClient(private val auth: ChatGptAuth, private val model: String, private val effort: String = "") : AiClient {
     companion object {
         /** Fallback when the model list can't be fetched (the Codex CLI's bundled catalog). */
         val KNOWN_MODELS = listOf(
@@ -537,6 +542,7 @@ class ChatGptCodexClient(private val auth: ChatGptAuth, private val model: Strin
                     }
                 }
                 putJsonArray("include") { add("reasoning.encrypted_content") }
+                if (effort.isNotBlank()) putJsonObject("reasoning") { put("effort", effort.replace("max", "high")) }
             }
             val rb = Request.Builder().url(URL)
                 .post(body.toString().toRequestBody(JSON))
@@ -597,7 +603,7 @@ class ChatGptCodexClient(private val auth: ChatGptAuth, private val model: Strin
  * (the same public client and headers the Claude Code CLI uses). Unofficial: Anthropic may
  * change the backend at any time.
  */
-class ClaudeCodeClient(private val auth: ClaudeCodeAuth, private val model: String) : AiClient {
+class ClaudeCodeClient(private val auth: ClaudeCodeAuth, private val model: String, private val effort: String = "") : AiClient {
     companion object {
         val KNOWN_MODELS = listOf(
             "claude-opus-5-5",
@@ -641,6 +647,7 @@ class ClaudeCodeClient(private val auth: ClaudeCodeAuth, private val model: Stri
                 put("model", m)
                 put("max_tokens", 16000)
                 put("stream", true)
+                if (effort.isNotBlank()) putJsonObject("output_config") { put("effort", effort) }
                 // OAuth tokens are gated to the Claude Code identity, which must be the first system block.
                 putJsonArray("system") {
                     addJsonObject { put("type", "text"); put("text", IDENTITY) }

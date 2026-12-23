@@ -67,6 +67,7 @@ fun ModelPicker(p: ProviderType, st: SettingsStore) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(false) }
+    var effort by remember(p) { mutableStateOf(st.effort(p)) }
 
     fun canList() = when (p) {
         ProviderType.OPENROUTER, ProviderType.CHATGPT, ProviderType.CLAUDE_CODE -> true
@@ -94,7 +95,7 @@ fun ModelPicker(p: ProviderType, st: SettingsStore) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(tr("Model"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(current?.name ?: model.ifBlank { "Choose a model" }, style = MaterialTheme.typography.titleMedium,
+                Text((current?.name ?: model.ifBlank { "Choose a model" }) + effortSuffix(effort), style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (current != null && current.name != current.id) Text(current.id, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -113,6 +114,11 @@ fun ModelPicker(p: ProviderType, st: SettingsStore) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+
+    Text(tr("Thinking"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Segmented(effortOptions(p), effort, { v -> effort = v; st.setEffort(p, v) })
+    Text(tr("More thinking catches more but answers slower. Medium suits the AI lasso."),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
     if (open) ModelDialog(
         provider = p, models = models, loading = loading, current = model,
@@ -247,4 +253,14 @@ private fun ModelRow(m: ModelInfo, selected: Boolean, onClick: () -> Unit) {
         }
         if (selected) Icon(L.Check, tr("Selected"), tint = MaterialTheme.colorScheme.primary)
     }
+}
+
+/** The thinking levels a provider takes: Claude also has max. "" leaves it to the model. */
+private fun effortOptions(p: ProviderType): List<Pair<String, String>> = buildList {
+    add("" to tr("Default")); add("low" to tr("Low")); add("medium" to tr("Medium")); add("high" to tr("High"))
+    if (p == ProviderType.ANTHROPIC || p == ProviderType.CLAUDE_CODE || p == ProviderType.CUSTOM_ANTHROPIC) add("max" to tr("Max"))
+}
+
+private fun effortSuffix(e: String) = when (e) {
+    "low" -> " · " + tr("Low"); "medium" -> " · " + tr("Medium"); "high" -> " · " + tr("High"); "max" -> " · " + tr("Max"); else -> ""
 }

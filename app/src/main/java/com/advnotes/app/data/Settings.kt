@@ -263,6 +263,13 @@ class SettingsStore(context: Context) {
     fun model(p: ProviderType): String = prefs.getString("model_${p.name}", null) ?: p.defaultModel
     fun setModel(p: ProviderType, v: String) = prefs.edit().putString("model_${p.name}", v.trim()).apply()
 
+    /**
+     * How hard the model thinks: "" leaves it to the model's own default, else low, medium, high or max (Claude only).
+     * Gemini starts on medium: its own default (high) made the lasso several times slower than Claude.
+     */
+    fun effort(p: ProviderType): String = prefs.getString("effort_${p.name}", null) ?: if (p == ProviderType.GEMINI) "medium" else ""
+    fun setEffort(p: ProviderType, v: String) = prefs.edit().putString("effort_${p.name}", v).apply()
+
     fun baseUrl(p: ProviderType): String = prefs.getString("base_${p.name}", null) ?: ""
     fun setBaseUrl(p: ProviderType, v: String) = prefs.edit().putString("base_${p.name}", v.trim()).apply()
 

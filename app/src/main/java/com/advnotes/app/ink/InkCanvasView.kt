@@ -1,6 +1,7 @@
 package com.advnotes.app.ink
 
 import com.advnotes.app.model.lockedIds
+import com.advnotes.app.ai.DevLog
 import com.advnotes.app.model.source
 import android.annotation.SuppressLint
 import android.content.Context
@@ -613,7 +614,26 @@ class InkCanvasView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
 
     // ---- gesture state ----
-    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, STICKER, MOVE_SEL, SCALE_SEL, RESHAPE, NAVIGATE }
+    /** IGNORE: a hand or finger touching while the pen is near; it does nothing until it lifts. */
+    private enum class Mode { IDLE, DRAW, SNAPPED, ERASE, LASSO, SHAPE, TEXT, STICKER, MOVE_SEL, SCALE_SEL, RESHAPE, NAVIGATE, IGNORE }
+
+    // ---- keeping the page still under a writing hand ----
+    /** The pen is in hover range (its last hover event is recent). */
+    private var penHovering = false
+    /** Uptime of the last thing the pen did: hovered, touched or lifted. */
+    private var lastPenAt = -1_000_000L
+    /** The last finger pan, to put back if the pen lands just after it (it was the hand, not a scroll). */
+    private var lastPanEnd = -1_000_000L
+    private var lastPanFromTx = 0f
+    private var lastPanFromTy = 0f
+    private var lastPanPage = -1
+    private var lastPanSmall = false
+
+    /** The pen is touching, hovering, or only just left: a finger or palm now is the writing hand. */
+    private fun penNear(t: Long) = (penHovering && t - lastPenAt < PEN_HOVER_MS) || t - lastPenAt < PEN_GUARD_MS
+    /** Far bigger than a fingertip: the side of the hand. */
+    private fun isPalm(e: MotionEvent, i: Int) = e.getTouchMajor(i) > PALM_DP * density
+
 
     private var mode = Mode.IDLE
     private var activePointer = -1
@@ -851,7 +871,28 @@ class InkCanvasView(context: Context) : View(context) {
         return r
     }
 
+    private var drawnTx = Float.NaN
+    private var drawnTy = Float.NaN
+    private var drawnPage = -1
+
+    /**
+     * The page should never shift under the pen. If it does (between two frames, while writing or just after,
+     * on the same page), the app's log says how far and what was going on, to find any cause left.
+     */
+    private fun noteShift() {
+        val writing = mode in setOf(Mode.DRAW, Mode.SNAPPED, Mode.SHAPE, Mode.ERASE, Mode.LASSO) && !activeIsFinger
+        if (drawnPage == at && !drawnTy.isNaN() && (tx != drawnTx || ty != drawnTy) &&
+            (writing || penNear(android.os.SystemClock.uptimeMillis())) && moveLogs < 40) {
+            moveLogs++
+            DevLog.add("ink", "page shifted by %.1f, %.1f px while writing (mode %s, flinging %s, edge %s, size %dx%d)"
+                .format(tx - drawnTx, ty - drawnTy, mode, flinging, edgeY != null, width, height))
+        }
+        drawnTx = tx; drawnTy = ty; drawnPage = at
+    }
+    private var moveLogs = 0
+
     override fun onDraw(canvas: Canvas) {
+        noteShift()
         val rubber = overX != 0f || overY != 0f
         if (rubber) { canvas.save(); canvas.translate(rubberOf(overX), rubberOf(overY)) }
         drawContent(canvas)
@@ -1201,9 +1242,10 @@ class InkCanvasView(context: Context) : View(context) {
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (!isStylus(e.getToolType(0))) return super.onHoverEvent(e)
         when (e.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> { hoverX = e.x; hoverY = e.y; markStylus() }
-            else -> { hoverX = -1f; hoverY = -1f }
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> { hoverX = e.x; hoverY = e.y; markStylus(); penHovering = true }
+            else -> { hoverX = -1f; hoverY = -1f; penHovering = false }
         }
+        lastPenAt = e.eventTime
         invalidate()
         return true
     }
@@ -1236,6 +1278,7 @@ class InkCanvasView(context: Context) : View(context) {
             else if (e.actionMasked == MotionEvent.ACTION_CANCEL) padlockTap = null
             if (e.actionMasked != MotionEvent.ACTION_DOWN) return true
         }
+        for (i in 0 until e.pointerCount) if (isStylus(e.getToolType(i))) { lastPenAt = e.eventTime; break }
         if (linkGesture && e.actionMasked != MotionEvent.ACTION_DOWN) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) linkGesture = false
             return true
@@ -1243,6 +1286,12 @@ class InkCanvasView(context: Context) : View(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 removeCallbacks(emptyTap)
+                // The pen landing just after a small finger pan: that was the hand, so the page goes back.
+                if (isStylus(e.getToolType(0)) && lastPanSmall && e.eventTime - lastPanEnd < UNDO_PAN_MS && lastPanPage == at) {
+                    stopFling(); tx = lastPanFromTx; ty = lastPanFromTy; clampViewport(); layerDirty = true
+                    DevLog.add("ink", "pen landed just after a hand pan: page put back")
+                    lastPanSmall = false; listener?.onViewport()
+                }
                 tapStopped = flinging || scrollAnim != null
                 tapHadSelection = selection != null
                 stopFling()
@@ -1279,7 +1328,10 @@ class InkCanvasView(context: Context) : View(context) {
                     beginInput(e, 0, finger = false)
                 } else if (fingersNavigate()) {
                     // A finger on the selection moves or resizes it, like the pen does.
-                    if (selection?.let { selTouches(it, e.x, e.y, true) } == true) beginInput(e, 0, finger = true) else beginNavigate(e, -1)
+                    if (selection?.let { selTouches(it, e.x, e.y, true) } == true) beginInput(e, 0, finger = true)
+                    // A hand resting while the pen is near, or a palm, never moves the page.
+                    else if (penNear(e.eventTime) || isPalm(e, 0)) { mode = Mode.IGNORE; activePointer = -1; activeIsFinger = false }
+                    else beginNavigate(e, -1)
                 } else {
                     beginInput(e, 0, finger = true)
                 }
@@ -1291,8 +1343,16 @@ class InkCanvasView(context: Context) : View(context) {
                     // hand, this covers the phantom touches many screens report while the device
                     // is charging: without it the pen became the second finger of a pinch, so
                     // writing zoomed and panned the page and re-rendered it on every lift.
-                    isStylus(e.getToolType(idx)) && (mode == Mode.IDLE || mode == Mode.NAVIGATE || activeIsFinger) -> {
-                        if (mode == Mode.NAVIGATE) abandonNavigate() else if (mode != Mode.IDLE) cancelInput()
+                    isStylus(e.getToolType(idx)) && (mode == Mode.IDLE || mode == Mode.NAVIGATE || mode == Mode.IGNORE || activeIsFinger) -> {
+                        if (mode == Mode.NAVIGATE) {
+                            // The hand landed first and moved the page a little: put it back before writing.
+                            if (!navPinched && e.eventTime - navDownTime < UNDO_PAN_MS * 3 && (tx != navStartTx || ty != navStartTy)) {
+                                DevLog.add("ink", "hand moved the page before the pen landed: put back")
+                                tx = navStartTx; ty = navStartTy; clampViewport(); layerDirty = true; listener?.onViewport()
+                            }
+                            abandonNavigate()
+                        } else if (mode == Mode.IGNORE) mode = Mode.IDLE
+                        else if (mode != Mode.IDLE) cancelInput()
                         markStylus()
                         if (selection?.let { selTouches(it, e.getX(idx), e.getY(idx), false) } != true) activateAt(e.getY(idx))
                         beginInput(e, idx, finger = false)
@@ -1307,14 +1367,14 @@ class InkCanvasView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (mode == Mode.NAVIGATE) navigate(e) else inputMove(e)
+                if (mode == Mode.NAVIGATE) navigate(e) else if (mode != Mode.IGNORE) inputMove(e)
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 if (mode == Mode.NAVIGATE) resetNavAnchor(e, e.actionIndex)
-                else if (e.getPointerId(e.actionIndex) == activePointer) endInput(e)
+                else if (mode != Mode.IGNORE && e.getPointerId(e.actionIndex) == activePointer) endInput(e)
             }
             MotionEvent.ACTION_UP -> {
-                if (mode == Mode.NAVIGATE) endNavigate(e) else if (mode != Mode.IDLE) endInput(e)
+                if (mode == Mode.NAVIGATE) endNavigate(e) else if (mode != Mode.IDLE && mode != Mode.IGNORE) endInput(e)
                 mode = Mode.IDLE
                 directDraw = flinging || scrollAnim != null
                 invalidate()
@@ -1362,7 +1422,12 @@ class InkCanvasView(context: Context) : View(context) {
     private fun navigate(e: MotionEvent) {
         velocity?.addMovement(e)
         val (cx, cy, span) = centroid(e, -1)
-        if (hypot(e.x - navDownX, e.y - navDownY) > 12 * density) navMoved = true
+        // One finger moves the page only once it has clearly travelled: a resting hand's wobble does nothing,
+        // and the page starts following from there, without a jump.
+        if (!navMoved && e.pointerCount == 1) {
+            if (hypot(e.x - navDownX, e.y - navDownY) <= PAN_SLOP_DP * density) return
+            navMoved = true; navCx = cx; navCy = cy
+        }
         var newScale = scale
         if (span > 10f && navSpan > 10f) newScale = (scale * span / navSpan).coerceIn(0.25f, 8f)
         val px = (navCx - tx) / scale; val py = (navCy - ty) / scale
@@ -1383,6 +1448,8 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     private fun endNavigate(e: MotionEvent) {
+        lastPanEnd = e.eventTime; lastPanFromTx = navStartTx; lastPanFromTy = navStartTy; lastPanPage = at
+        lastPanSmall = !navPinched && abs(tx - navStartTx) < 60 * density && abs(ty - navStartTy) < 60 * density
         val over = if (swipeAxis == 1) overX else overY
         val dir = if (over < 0) 1 else -1
         val fire = swipeAxis != 0 && !navPinched && abs(over) >= swipeThreshold && swipeLabel(dir) != null
@@ -2264,6 +2331,16 @@ class InkCanvasView(context: Context) : View(context) {
     }
 
     companion object {
+        /** After the pen was last seen, a finger or palm is taken as the writing hand for this long. */
+        const val PEN_GUARD_MS = 800L
+        /** Hovering counts as near only while hover events keep coming. */
+        const val PEN_HOVER_MS = 3000L
+        /** A pen landing this soon after a small finger pan undoes it. */
+        const val UNDO_PAN_MS = 600L
+        /** How far one finger must travel before the page follows. */
+        const val PAN_SLOP_DP = 12f
+        /** Contact wider than this is a palm. */
+        const val PALM_DP = 45f
         private const val HOLD_MS = 550L
         private const val HOLD_SLOP = 5f
     }
