@@ -79,14 +79,16 @@ suspend fun streamSse(request: Request, onData: suspend (event: String?, data: S
 
 fun errorMessage(code: Int, body: String): String {
     val detail = runCatching {
-        val o = Http.json.parseToJsonElement(body).jsonObject
+        // Google answers with a list holding one error object.
+        val e = Http.json.parseToJsonElement(body)
+        val o = ((e as? kotlinx.serialization.json.JsonArray)?.firstOrNull() ?: e).jsonObject
         val err = o["error"]
         when (err) {
             is JsonObject -> err["message"]?.jsonPrimitive?.contentOrNull
             is JsonPrimitive -> err.contentOrNull
             else -> o["message"]?.jsonPrimitive?.contentOrNull ?: o["detail"]?.toString()
         }
-    }.getOrNull() ?: body.take(400)
+    }.getOrNull() ?: body.replace(Regex("\\s+"), " ").take(400)
     val hint = when (code) {
         401, 403 -> " (check your API key / sign-in)"
         404 -> " (check the model name and base URL)"

@@ -165,6 +165,23 @@ class ToolCallingTest {
         }
     }
 
+    /** Gemini's signature on a tool call must go back with it, or the next round is refused with HTTP 400. */
+    @Test fun geminiThoughtSignatureGoesBack() = runBlocking {
+        ScriptedServer(listOf(
+            "text/event-stream" to sse(
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_g","type":"function","extra_content":{"google":{"thought_signature":"SIG123"}},"function":{"name":"run_python","arguments":"{\"code\":\"print(2**10)\"}"}}]}}]}""",
+                """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""", "[DONE]"),
+            "text/event-stream" to sse("""{"choices":[{"delta":{"content":"It is 1024."}}]}""", "[DONE]"),
+        )).use { s ->
+            assertEquals("It is 1024.", OpenAiChatClient(s.url, "k", "gemini-4-neon", official = false).complete(request()) {})
+            val msgs = Json.parseToJsonElement(s.bodies[1]).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
+            val call = msgs.first { it["role"]!!.jsonPrimitive.content == "assistant" }["tool_calls"]!!.jsonArray[0].jsonObject
+            assertEquals("SIG123", call["extra_content"]!!.jsonObject["google"]!!.jsonObject["thought_signature"]!!.jsonPrimitive.content)
+        }
+        assertEquals("HTTP 400: Function call is missing a thought_signature.",
+            com.advnotes.app.ai.errorMessage(400, "[{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Function call is missing a thought_signature.\"\n  }\n}]"))
+    }
+
     @Test fun mcpClientInitialisesListsAndCalls() = runBlocking {
         ScriptedServer(
             listOf(

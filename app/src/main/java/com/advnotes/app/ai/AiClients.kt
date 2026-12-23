@@ -247,7 +247,7 @@ class OpenAiChatClient(
             if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer $apiKey")
             if (baseUrl.contains("openrouter.ai")) rb.header("X-Title", "Adv Notes")
 
-            data class Call(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+            data class Call(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder(), var extra: kotlinx.serialization.json.JsonObject? = null)
             val calls = sortedMapOf<Int, Call>()
             try {
                 DevLog.add("ai", "→ $model (round ${round + 1}${if (offer) ", ${tools.size} tools" else ""})")
@@ -262,6 +262,8 @@ class OpenAiChatClient(
                         val idx = c["index"].str()?.toIntOrNull() ?: 0
                         val call = calls.getOrPut(idx) { Call() }
                         c["id"].str()?.let { call.id = it }
+                        // Gemini signs its reasoning here and refuses the next round (HTTP 400) unless it comes back unchanged.
+                        c["extra_content"].obj()?.let { call.extra = it }
                         c["function"].obj()?.let { f -> f["name"].str()?.let { call.name += it }; f["arguments"].str()?.let { call.args.append(it) } }
                     }
                 }
@@ -281,6 +283,7 @@ class OpenAiChatClient(
                 putJsonArray("tool_calls") {
                     calls.values.forEachIndexed { i, c -> addJsonObject {
                         put("id", c.id.ifBlank { "call_$i" }); put("type", "function")
+                        c.extra?.let { put("extra_content", it) }
                         putJsonObject("function") { put("name", c.name); put("arguments", c.args.toString().ifBlank { "{}" }) }
                     } }
                 }
