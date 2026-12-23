@@ -628,6 +628,12 @@ fun EditorScreen(
                                 vm.setTool(vm.tool.value.copy(tool = Tool.STICKER, sticker = key, stickerTurn = 0, stickerFlip = false))
                                 Toast.makeText(ctx, tr("Saved to your stickers – tap the page to add it"), Toast.LENGTH_SHORT).show()
                             } else null,
+                            onCopyReply = canvas?.selectedImages()?.firstNotNullOfOrNull { AiLasso.replyFor(it.id) }?.let { text -> {
+                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("AI reply", text))
+                                canvas?.clearSelection()
+                                Toast.makeText(ctx, tr("AI reply copied"), Toast.LENGTH_SHORT).show()
+                            } },
                             onColor = { canvas?.recolorSelection(it) },
                             onDelete = { canvas?.deleteSelection() },
                         )
@@ -1129,6 +1135,8 @@ private fun SelectionBar(
     /** Only for ink. */
     onTurn: (() -> Unit)?,
     onSticker: (() -> Unit)?,
+    /** Only when an AI solution drawn this session is selected. */
+    onCopyReply: (() -> Unit)? = null,
     onColor: (Int) -> Unit,
     onDelete: () -> Unit,
 ) = ContextBar(
@@ -1153,6 +1161,7 @@ private fun SelectionBar(
         onTurn?.let { BarAction(tr("Rotate 90°"), onClick = it) },
         onSticker?.let { BarAction(tr("Save as a sticker"), onClick = it) },
         BarAction(tr("To text"), onClick = onToText),
+        onCopyReply?.let { BarAction(tr("Copy AI reply"), onClick = it) },
         if (hasItems) BarAction(tr("Move to page…"), onClick = onMove) else null,
         if (hasItems) onPicture?.let { BarAction(tr("Copy the area as a picture"), onClick = it) } else null,
         BarAction(tr("Link to page…"), onClick = onLink),

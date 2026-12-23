@@ -47,6 +47,16 @@ object AiLasso {
     /** Solutions are placed pictures; the prefix keeps them out of what is sent the next time. */
     const val SOLUTION_PREFIX = "aisol-"
 
+    /**
+     * The AI's own words behind each solution drawn this session, by its picture's id, for "Copy AI reply".
+     * Memory only: gone when the app closes, so nothing builds up on the tablet or in backups.
+     */
+    private val replies = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 30
+    }
+    @Synchronized fun remember(imageId: String, reply: String) { replies[imageId] = reply }
+    @Synchronized fun replyFor(imageId: String): String? = replies[imageId]
+
     fun isMark(s: Stroke) = s.id.startsWith(MARK_PREFIX)
 
     // ---- what was circled --------------------------------------------------------------------
@@ -150,7 +160,8 @@ object AiLasso {
     // ---- what the AI decides -----------------------------------------------------------------
 
     sealed interface Verdict {
-        data class Solve(val text: String) : Verdict
+        /** [raw]: the whole reply, kept (in memory only) so it can be copied from the solution. */
+        data class Solve(val text: String) : Verdict { var raw: String = text }
         /** The mistake: lines [from]..[to] (1-based) and x range [x0]..[x1] in picture pixels (null = whole line). */
         data class Mistake(val from: Int, val to: Int, val x0: Float?, val x1: Float?) : Verdict
         data object Tick : Verdict
@@ -218,7 +229,7 @@ Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect,
         return when (m.groupValues[1]) {
             "TICK" -> Verdict.Tick
             "NOTHING" -> Verdict.None
-            "SOLVE" -> reply.substring(m.range.last + 1).trim().removePrefix("```html").removePrefix("```").removeSuffix("```").trim().takeIf { it.isNotEmpty() }?.let { Verdict.Solve(it) }
+            "SOLVE" -> reply.substring(m.range.last + 1).trim().removePrefix("```html").removePrefix("```").removeSuffix("```").trim().takeIf { it.isNotEmpty() }?.let { Verdict.Solve(it).apply { raw = reply } }
             else -> {
                 val rest = m.groupValues[2]
                 val l = Regex("""lines?\s*=\s*(\d+)(?:\s*[-–]\s*(\d+))?""").find(rest)

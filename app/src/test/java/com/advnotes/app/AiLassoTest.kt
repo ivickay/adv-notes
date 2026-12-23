@@ -37,6 +37,13 @@ class AiLassoTest {
         assertEquals(Verdict.None, AiLasso.parse("ACTION: NOTHING"))
         assertEquals(Verdict.Solve("x + 3 = 7\nx = 4"), AiLasso.parse("ACTION: SOLVE\nx + 3 = 7\nx = 4\n"))
         assertEquals(Verdict.Solve("<p>x = 4</p>"), AiLasso.parse("ACTION: SOLVE\n```html\n<p>x = 4</p>\n```"))
+        // The whole reply is kept with it, for "Copy AI reply", and remembered by the solution's picture.
+        val reply = "Working it out first.\nACTION: SOLVE\n<p>x = 4</p>"
+        val v = AiLasso.parse(reply) as Verdict.Solve
+        assertEquals(reply, v.raw)
+        AiLasso.remember("aisol-1", v.raw)
+        assertEquals(reply, AiLasso.replyFor("aisol-1"))
+        assertEquals(null, AiLasso.replyFor("aisol-2"))
         assertEquals(Verdict.Mistake(2, 2, 120f, 240f), AiLasso.parse("ACTION: MISTAKE lines=2 x=120-240"))
         assertEquals(Verdict.Mistake(3, 4, 120f, 240f), AiLasso.parse("**ACTION: MISTAKE lines=3-4 x=120-240**"))
     }

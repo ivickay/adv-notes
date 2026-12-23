@@ -649,9 +649,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val plain = if (sheet != null) null else TextBox(x = 0f, y = 0f, width = w, size = 22f, color = _tool.value.penColor,
                 text = android.text.Html.fromHtml(verdict.text, android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim())
             val height = sheet?.height ?: renderer.textHeight(plain!!)
+            val solutionId = AiLasso.SOLUTION_PREFIX + com.advnotes.app.model.newId()
+            AiLasso.remember(solutionId, verdict.raw)
             fun Page.withSolution(at: AiLasso.Placement) = if (plain != null) copy(texts = texts + plain.copy(x = at.x, y = at.y), height = at.pageHeight)
                 else copy(height = at.pageHeight, images = images + com.advnotes.app.model.ImageBox(
-                    id = AiLasso.SOLUTION_PREFIX + com.advnotes.app.model.newId(), asset = asset, x = at.x, y = at.y, w = w, h = height))
+                    id = solutionId, asset = asset, x = at.x, y = at.y, w = w, h = height))
             while (true) {
                 val book = _ui.value.notebook ?: return null
                 val now = latest() ?: return null
