@@ -54,6 +54,8 @@ object AiLasso {
     private val replies = object : LinkedHashMap<String, String>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 30
     }
+    /** The last reply as it came, so one that can't be read can be copied for a look (memory only). */
+    @Volatile var lastReply: String? = null
     @Synchronized fun remember(imageId: String, reply: String) { replies[imageId] = reply }
     @Synchronized fun replyFor(imageId: String): String? = replies[imageId]
 
@@ -255,6 +257,7 @@ Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect,
             (if (c.lines.isEmpty()) "It holds no handwriting." else "It holds ${c.lines.size} numbered line(s) of handwriting.") +
             (if (tools.isEmpty()) "" else " Check anything non-trivial with run_python (sympy) before you decide.")
         val reply = app.ai().complete(VisionRequest(system(s.aiLassoInstructions), listOf(ChatMessage(true, prompt, listOf(png))), tools)) {}
+        lastReply = reply
         val v = parse(reply)
         DevLog.add("ailasso", "${c.lines.size} lines: " + when (v) { null -> "unreadable reply"; is Verdict.Solve -> "solve"; else -> v.toString() })
         return v

@@ -633,7 +633,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val renderer = com.advnotes.app.ink.StrokeRenderer(1f)
         val c = AiLasso.content(page, poly, renderer::textHeight) ?: return tr("Nothing was circled.")
         val f = AiLasso.frame(c)
-        val verdict = AiLasso.ask(nb, page, c, f) ?: return tr("The AI's answer couldn't be read. Circle it again.")
+        val verdict = AiLasso.ask(nb, page, c, f) ?: run {
+            // Copied straight away, so it can be pasted somewhere to see what the AI sent.
+            val raw = AiLasso.lastReply
+            if (raw != null) withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val cm = a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("AI reply", raw.ifBlank { "(the AI sent back nothing)" }))
+            }
+            return tr("The AI's answer couldn't be read. Its reply is copied: paste it anywhere to see it.")
+        }
         if (verdict is AiLasso.Verdict.None) return tr("No question or working found here.")
         val ids = c.strokes.map { it.id }.toSet()
         fun latest() = _ui.value.notebook?.pages?.firstOrNull { it.id == page.id }

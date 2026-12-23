@@ -632,7 +632,7 @@
   "The AI did not return structured data. Try again.": "A IA não retornou dados estruturados. Tente de novo.",
   "The AI lasso didn't work. Circle it again.": "",
   "The AI reads your pages so the library search finds handwriting and imported PDFs. Each page is read once and again only after it changes; it uses your AI provider.": "A IA lê suas páginas para que a pesquisa da biblioteca encontre escrita à mão e PDFs importados. Cada página é lida uma vez e de novo só depois de mudar; usa seu provedor de IA.",
-  "The AI's answer couldn't be read. Circle it again.": "",
+  "The AI's answer couldn't be read. Its reply is copied: paste it anywhere to see it.": "",
   "The app can only see files it creates.": "O app só consegue ver os arquivos que ele mesmo cria.",
   "The calculator engine isn't included in this build.": "O motor da calculadora não está incluído nesta versão.",
   "The imported pages keep the PDF's own look, so a Samsung Notes export keeps its note style.": "As páginas importadas mantêm a aparência do próprio PDF, então uma exportação do Samsung Notes mantém o estilo da nota.",
