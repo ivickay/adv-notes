@@ -426,6 +426,7 @@ class UiSnapshots {
     /** Pictures for the project page: neutral names, a few themes, a circuit built from stickers. */
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun readmeShots() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         app.settings.update { it.copy(appName = "My Notes", pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT", editorTheme = "forest") }
         val k = 2.2f
@@ -1365,6 +1366,7 @@ class UiSnapshots {
 
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun readmeStickersFilm() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest") }
         runBlocking { app.repo.save(Notebook(title = "Circuit analysis", paper = PaperStyle.PLAIN, pages = listOf(com.advnotes.app.model.Page(strokes = demoInk("c_title"))))) }
@@ -1393,6 +1395,7 @@ class UiSnapshots {
 
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun readmePalettesFilm() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest", penColors = "", myPalettes = "") }
         runBlocking { app.repo.save(Notebook(title = "Thermodynamics", paper = PaperStyle.GRID)) }
@@ -1414,6 +1417,7 @@ class UiSnapshots {
 
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun readmeThemesFilm() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         app.settings.update { it.copy(pageNav = "VERTICAL", showMyTools = true, toolbarDock = "RIGHT", editorTheme = "forest") }
         val k = 2.2f
@@ -1435,6 +1439,7 @@ class UiSnapshots {
 
     @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun readmeTabsFilm() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         app.settings.update { it.copy(appName = "My Notes", pageNav = "VERTICAL", showMyTools = false, toolbarDock = "TOP", editorTheme = "forest", listView = false) }
         val circuits = com.advnotes.app.model.Folder(name = "Circuit analysis", color = 0xFF3FA66B.toInt())
@@ -1481,6 +1486,7 @@ class UiSnapshots {
 
     /** The animation for the project page: popular questions, the AI lasso picked from the toolbar and drawn round them. */
     @Test fun readmeLassoDemo() {
+        org.junit.Assume.assumeTrue("README_FILMS not set", System.getenv("README_FILMS") != null)  // heavy: only when making the project page
         val app = AdvNotesApp.instance
         val ink = org.json.JSONObject(javaClass.getResource("/demo_ink.json")!!.readText())
         fun strokes(k: String, color: Int = 0xFF1A1A1A.toInt()) = ink.getJSONArray(k).let { a -> (0 until a.length()).map { i ->
@@ -1604,6 +1610,7 @@ class UiSnapshots {
         } finally {
             server.close(); com.advnotes.app.editor.SolutionRenderer.override = null
         }
+        bodies.forEachIndexed { n, b -> File(out, "request_$n.json").writeText(b) }
     }
 
     /** Circle with the AI lasso → the answer lands on the page: red circle, then (re-circled) green tick, then a solution. */

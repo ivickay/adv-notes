@@ -19,8 +19,8 @@ android {
         applicationId = "com.advnotes.app.ailasso"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
-        versionName = "2.12.2"
+        versionCode = 66
+        versionName = "2.13.0"
         buildConfigField("boolean", "HAS_LLAMA", buildLlama.toString())
 
         // -PwithX86 adds x86_64 so debug builds run in Waydroid / emulators; releases stay arm64-only.

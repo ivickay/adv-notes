@@ -34,6 +34,7 @@ private class ScriptedServer(private val replies: List<Pair<String, String>>, pr
     val url get() = "http://127.0.0.1:${server.localPort}/"
     val bodies: MutableList<String> = Collections.synchronizedList(ArrayList())
     val requestHeaders: MutableList<Map<String, String>> = Collections.synchronizedList(ArrayList())
+    val paths: MutableList<String> = Collections.synchronizedList(ArrayList())
     private var n = 0
 
     init {
@@ -43,7 +44,7 @@ private class ScriptedServer(private val replies: List<Pair<String, String>>, pr
                 sock.use { c ->
                     val inp = c.getInputStream()
                     fun line(): String { val sb = StringBuilder(); while (true) { val b = inp.read(); if (b < 0 || b == '\n'.code) break; if (b != '\r'.code) sb.append(b.toChar()) }; return sb.toString() }
-                    line()
+                    paths += line().split(' ').getOrElse(1) { "" }
                     val h = HashMap<String, String>()
                     while (true) { val l = line(); if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).lowercase()] = l.substring(i + 1).trim() }
                     val len = h["content-length"]?.toInt() ?: 0
@@ -75,6 +76,40 @@ class ToolCallingTest {
         ToolResult("1024")
     }
     private fun request() = VisionRequest("sys", listOf(ChatMessage(true, "What is 2^10?")), listOf(python), onTool = { events += it })
+
+    /** Gemini goes through Google's OpenAI-compatible endpoint with the AI Studio key, and lists only chat models. */
+    @Test fun geminiListsModelsAndAnswers() = runBlocking {
+        com.advnotes.app.data.SettingsStore.secretsOverride = { it.getSharedPreferences("test-secrets", 0) }
+        val app = AdvNotesApp.instance
+        val list = """{"models":[
+            {"name":"models/gemini-4-neon","displayName":"Gemini Neon","inputTokenLimit":1048576,"supportedGenerationMethods":["generateContent","countTokens"]},
+            {"name":"models/gemini-helium","displayName":"Gemini Helium","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-embedding-001","displayName":"Embedding","supportedGenerationMethods":["embedContent"]},
+            {"name":"models/gemini-4-neon-tts","displayName":"Neon TTS","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/imagen-5","displayName":"Imagen","supportedGenerationMethods":["predict"]}]}"""
+        ScriptedServer(listOf("application/json" to list, "text/event-stream" to sse(
+            """{"choices":[{"delta":{"content":"ACTION: "}}]}""", """{"choices":[{"delta":{"content":"TICK"},"finish_reason":"stop"}]}""", "[DONE]"))).use { s ->
+            val old = com.advnotes.app.ai.Gemini.base
+            com.advnotes.app.ai.Gemini.base = s.url.trimEnd('/') + "/v1beta"
+            try {
+                app.settings.setApiKey(com.advnotes.app.data.ProviderType.GEMINI, "AIza-test")
+                val models = com.advnotes.app.ai.AiClients.listModels(com.advnotes.app.data.ProviderType.GEMINI, app.settings)
+                assertEquals(listOf("gemini-4-neon", "gemini-helium"), models.map { it.id })
+                assertEquals("Gemini Neon", models[0].name); assertEquals(3.0, models[0].inputPerM!!, 0.0); assertEquals(1048576L, models[0].contextLength)
+                assertEquals("AIza-test", s.requestHeaders[0]["x-goog-api-key"])
+                app.settings.setModel(com.advnotes.app.data.ProviderType.GEMINI, "gemini-4-neon")
+                app.settings.update { it.copy(provider = com.advnotes.app.data.ProviderType.GEMINI, aiEnabled = true) }
+                val reply = app.ai().complete(VisionRequest("rules", listOf(ChatMessage(true, "circled", listOf(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))))) ) {}
+                assertEquals("ACTION: TICK", reply)
+                assertEquals("/v1beta/openai/chat/completions", s.paths[1])
+                assertEquals("Bearer AIza-test", s.requestHeaders[1]["authorization"])
+                val body = Json.parseToJsonElement(s.bodies[1]).jsonObject
+                assertEquals("gemini-4-neon", body["model"]!!.jsonPrimitive.content)
+                assertEquals("32000", body["max_tokens"]!!.jsonPrimitive.content)
+                assertTrue(s.bodies[1].contains("data:image/png;base64,"))
+            } finally { com.advnotes.app.ai.Gemini.base = old; app.settings.update { it.copy(provider = com.advnotes.app.data.ProviderType.OPENAI) } }
+        }
+    }
 
     @Test fun anthropicRunsToolAndAnswers() = runBlocking {
         ScriptedServer(listOf(

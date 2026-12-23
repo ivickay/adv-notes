@@ -65,6 +65,7 @@ object AiClients {
         ProviderType.CUSTOM_OPENAI -> OpenAiChatClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false)
         ProviderType.ANTHROPIC -> AnthropicClient("https://api.anthropic.com", s.apiKey(p), s.model(p), official = true)
         ProviderType.CUSTOM_ANTHROPIC -> AnthropicClient(s.baseUrl(p), s.apiKey(p), s.model(p), official = false)
+        ProviderType.GEMINI -> OpenAiChatClient(Gemini.base + "/openai", s.apiKey(p), s.model(p), official = false, needsKey = true)
         ProviderType.CHATGPT -> ChatGptCodexClient(chatGpt, s.model(p))
         ProviderType.CLAUDE_CODE -> ClaudeCodeClient(claudeCode, s.model(p))
         ProviderType.LOCAL -> local
@@ -89,7 +90,9 @@ object AiClients {
             }
             ProviderType.CHATGPT -> return ChatGptCodexClient.listModels(com.advnotes.app.AdvNotesApp.instance.chatGpt)
                 .also { ModelCache.put(p, s, it) }
-            ProviderType.CLAUDE_CODE -> return ClaudeCodeClient.KNOWN_MODELS.map { ModelInfo(it, it, vision = true) }
+            ProviderType.CLAUDE_CODE -> return ClaudeCodeClient.listModels(com.advnotes.app.AdvNotesApp.instance.claudeCode)
+                .also { ModelCache.put(p, s, it) }
+            ProviderType.GEMINI -> return Gemini.listModels(key).also { ModelCache.put(p, s, it) }
             ProviderType.LOCAL -> return emptyList()
         }.build()
         val resp = Http.client.newCall(req).await()
@@ -199,11 +202,12 @@ class OpenAiChatClient(
     private val apiKey: String,
     private val model: String,
     private val official: Boolean,
+    private val needsKey: Boolean = official,
 ) : AiClient {
     override suspend fun complete(req: VisionRequest, onText: (String) -> Unit): String {
         if (baseUrl.isBlank()) throw AiException(tr("Set a base URL for this provider in Settings."))
         if (model.isBlank()) throw AiException(tr("Set a model name for this provider in Settings."))
-        if (official && apiKey.isBlank()) throw AiException(tr("Add your API key in Settings."))
+        if (needsKey && apiKey.isBlank()) throw AiException(tr("Add your API key in Settings."))
         val msgs = ArrayList<kotlinx.serialization.json.JsonObject>()
         msgs += buildJsonObject { put("role", "system"); put("content", req.system) }
         for (m in req.messages) msgs += buildJsonObject {
@@ -226,7 +230,8 @@ class OpenAiChatClient(
                 put("model", model)
                 put("stream", true)
                 // Newer OpenAI models only accept max_completion_tokens; compatible servers expect max_tokens.
-                put(if (official) "max_completion_tokens" else "max_tokens", 8000)
+                // Gemini counts its thinking in the limit, so it needs more room.
+                put(if (official) "max_completion_tokens" else "max_tokens", if (baseUrl.startsWith(Gemini.base)) 32000 else 8000)
                 putJsonArray("messages") { msgs.forEach { add(it) } }
                 if (offer) putJsonArray("tools") {
                     for (tool in tools) addJsonObject {
@@ -595,8 +600,32 @@ class ClaudeCodeClient(private val auth: ClaudeCodeAuth, private val model: Stri
             "claude-opus-5-5",
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
-            "claude-fable-5",
+            "claude-fable-5-2",
         )
+
+        /**
+         * The models this Claude account can use, from the models endpoint with the signed-in token. Falls back to
+         * [KNOWN_MODELS] when the list can't be fetched.
+         */
+        suspend fun listModels(auth: ClaudeCodeAuth): List<ModelInfo> {
+            val fallback = KNOWN_MODELS.map { ModelInfo(it, it, vision = true) }
+            val token = auth.validAccessToken() ?: return fallback
+            return runCatching {
+                val req = Request.Builder().url("https://api.anthropic.com/v1/models?limit=1000")
+                    .header("Authorization", "Bearer $token")
+                    .header("anthropic-version", "2023-06-01")
+                    .header("anthropic-beta", ClaudeCodeAuth.OAUTH_BETA)
+                    .header("user-agent", ClaudeCodeAuth.USER_AGENT)
+                    .header("x-app", "cli")
+                    .build()
+                Http.client.newCall(req).await().use { r ->
+                    val body = r.body?.string().orEmpty()
+                    if (!r.isSuccessful) throw AiException(errorMessage(r.code, body))
+                    val arr = Http.json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: JsonArray(emptyList())
+                    arr.mapNotNull { it.obj()?.let { o -> ModelInfo.parse(o)?.copy(vision = true) } }
+                }
+            }.onFailure { DevLog.add("ai", "claude models: ${it.message}") }.getOrNull()?.takeIf { it.isNotEmpty() } ?: fallback
+        }
         private const val URL = "https://api.anthropic.com/v1/messages?beta=true"
         private const val IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
     }
@@ -627,6 +656,44 @@ class ClaudeCodeClient(private val auth: ClaudeCodeAuth, private val model: Stri
                 .header("x-app", "cli")
                 .header("Accept", "text/event-stream")
                 .build()
+        }
+    }
+}
+
+/** Google's Gemini API, used through its OpenAI-compatible endpoint with an AI Studio key. */
+object Gemini {
+    /** Swapped in tests. */
+    var base = "https://generativelanguage.googleapis.com/v1beta"
+
+    /** USD per million input / output tokens, as AI Studio lists them; the models endpoint gives no prices. */
+    private val PRICES = mapOf(
+        "gemini-4-carbon" to (4.0 to 20.0), "gemini-4-neon" to (3.0 to 15.0),
+        "gemini-helium" to (1.5 to 7.5), "gemini-4-hydrogen" to (1.5 to 7.5),
+    )
+    /** Models that make speech, pictures or embeddings, or talk live: none of them can mark a page. */
+    private val NOT_TEXT = Regex("embedding|tts|image|imagen|veo|live|native-audio|aqa|robotics|computer-use")
+
+    suspend fun listModels(key: String): List<ModelInfo> {
+        val req = Request.Builder().url("$base/models?pageSize=1000").header("x-goog-api-key", key).build()
+        return Http.client.newCall(req).await().use { r ->
+            val body = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw AiException(errorMessage(r.code, body))
+            parse(body)
+        }
+    }
+
+    /** The chat models from a models-list reply, newest names first. */
+    fun parse(body: String): List<ModelInfo> {
+        val arr = Http.json.parseToJsonElement(body).jsonObject["models"]?.jsonArray ?: JsonArray(emptyList())
+        return arr.mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            val id = o["name"].str()?.removePrefix("models/") ?: return@mapNotNull null
+            val methods = (o["supportedGenerationMethods"] as? JsonArray)?.mapNotNull { it.str() }.orEmpty()
+            if (!id.startsWith("gemini") || "generateContent" !in methods || NOT_TEXT.containsMatchIn(id)) return@mapNotNull null
+            val price = PRICES[id]
+            ModelInfo(id, o["displayName"].str() ?: id, vision = true,
+                contextLength = (o["inputTokenLimit"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull(),
+                inputPerM = price?.first, outputPerM = price?.second)
         }
     }
 }

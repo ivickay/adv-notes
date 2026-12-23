@@ -273,7 +273,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
 
 private fun providerIcon(p: ProviderType) = when (p) {
     ProviderType.OPENAI, ProviderType.CHATGPT -> L.Bolt
-    ProviderType.CLAUDE_CODE, ProviderType.ANTHROPIC -> L.AutoAwesome
+    ProviderType.CLAUDE_CODE, ProviderType.ANTHROPIC, ProviderType.GEMINI -> L.AutoAwesome
     ProviderType.OPENROUTER -> L.Hub
     ProviderType.CUSTOM_OPENAI, ProviderType.CUSTOM_ANTHROPIC -> L.Dns
     ProviderType.LOCAL -> L.PhoneAndroid
@@ -284,6 +284,7 @@ private fun providerBlurb(p: ProviderType) = when (p) {
     ProviderType.CHATGPT -> "Your ChatGPT Plus/Pro plan, via the Codex sign-in. Unofficial."
     ProviderType.CLAUDE_CODE -> "Your Claude Pro/Max/Team plan, via the Claude Code sign-in. Unofficial."
     ProviderType.ANTHROPIC -> "Claude models with your Anthropic API key."
+    ProviderType.GEMINI -> "Gemini models with your Google AI Studio key. Google AI Pro includes monthly credit for it."
     ProviderType.OPENROUTER -> "Hundreds of models with one key, with prices shown."
     ProviderType.CUSTOM_OPENAI -> "Your own server: LM Studio, Ollama, vLLM, LiteLLM…"
     ProviderType.CUSTOM_ANTHROPIC -> "Any server speaking the Anthropic Messages API."
@@ -368,6 +369,7 @@ private fun ProviderConfig(p: ProviderType) {
         val note = when (p) {
             ProviderType.OPENAI -> "Uses the Chat Completions API with your platform.openai.com key."
             ProviderType.ANTHROPIC -> "Uses the Claude Messages API with your console.anthropic.com key."
+            ProviderType.GEMINI -> "Uses the Gemini API with a key from aistudio.google.com (Get API key). Usage is taken from your monthly Google Cloud credit first."
             ProviderType.OPENROUTER -> "Pick any model that reads images. Prices are per million tokens; a solve is usually a few thousand tokens."
             ProviderType.CUSTOM_OPENAI -> "Any server with an OpenAI-style /chat/completions endpoint: LM Studio, Ollama, llama.cpp server, vLLM, LiteLLM…"
             ProviderType.CUSTOM_ANTHROPIC -> "Any server that implements the Anthropic /v1/messages API."

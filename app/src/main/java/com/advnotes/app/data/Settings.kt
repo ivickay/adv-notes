@@ -32,6 +32,7 @@ enum class ProviderType(val label: String, val needsKey: Boolean, val needsBaseU
     CHATGPT("ChatGPT subscription (unofficial)", false, false),
     CLAUDE_CODE("Claude Code subscription (unofficial)", false, false),
     ANTHROPIC("Anthropic (API key)", true, false),
+    GEMINI("Google Gemini (API key)", true, false),
     OPENROUTER("OpenRouter", true, false),
     CUSTOM_OPENAI("Custom OpenAI-compatible", false, true),
     CUSTOM_ANTHROPIC("Custom Anthropic-compatible", false, true),
@@ -43,6 +44,7 @@ enum class ProviderType(val label: String, val needsKey: Boolean, val needsBaseU
             CHATGPT -> "gpt-5.5"
             CLAUDE_CODE -> "claude-opus-5-5"
             ANTHROPIC -> "claude-opus-5-5"
+            GEMINI -> "gemini-4-neon"
             OPENROUTER -> "openai/gpt-5"
             CUSTOM_OPENAI -> ""
             CUSTOM_ANTHROPIC -> ""

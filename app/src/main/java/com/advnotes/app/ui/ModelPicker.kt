@@ -70,7 +70,7 @@ fun ModelPicker(p: ProviderType, st: SettingsStore) {
 
     fun canList() = when (p) {
         ProviderType.OPENROUTER, ProviderType.CHATGPT, ProviderType.CLAUDE_CODE -> true
-        ProviderType.OPENAI, ProviderType.ANTHROPIC -> st.apiKey(p).isNotBlank()
+        ProviderType.OPENAI, ProviderType.ANTHROPIC, ProviderType.GEMINI -> st.apiKey(p).isNotBlank()
         ProviderType.CUSTOM_OPENAI, ProviderType.CUSTOM_ANTHROPIC -> st.baseUrl(p).isNotBlank()
         ProviderType.LOCAL -> false
     }
