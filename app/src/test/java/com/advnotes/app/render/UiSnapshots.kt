@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import com.advnotes.app.AdvNotesApp
@@ -1315,6 +1316,29 @@ class UiSnapshots {
         val c = cropped.crop!!
         assert(kotlin.math.abs(c[0] - 0.25f) < 0.03f && kotlin.math.abs(c[1] - 0.25f) < 0.03f && c[2] == 1f && c[3] == 1f) { "crop $c" }
         assert(kotlin.math.abs(cropped.x - 350f) < 12f && kotlin.math.abs(cropped.w - 450f) < 12f) { "box $cropped" }
+    }
+
+    /** The AI lasso's own AI choice: the AIs set up in Settings, switchable without leaving the page. */
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun aiChoiceInTheToolbar() {
+        val app = AdvNotesApp.instance
+        val st = app.settings
+        st.setApiKey(com.advnotes.app.data.ProviderType.GEMINI, "AIza-test")
+        st.setModel(com.advnotes.app.data.ProviderType.GEMINI, "gemini-4-hydrogen")
+        st.setBaseUrl(com.advnotes.app.data.ProviderType.CUSTOM_OPENAI, "https://api.deepseek.com")
+        st.setModel(com.advnotes.app.data.ProviderType.CUSTOM_OPENAI, "deepseek-flash")
+        st.update { it.copy(provider = com.advnotes.app.data.ProviderType.GEMINI, pageNav = "VERTICAL", toolbarDock = "TOP") }
+        runBlocking { app.repo.save(Notebook(title = "Control", paper = PaperStyle.GRID)) }
+        rule.waitForIdle(); rule.onNodeWithText("Control").performClick(); settle()
+        rule.onNodeWithContentDescription("AI lasso").performClick(); settle()
+        rule.onNodeWithText("Gemini · Hydrogen", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Choose the AI").performClick(); settle()
+        snap("ai_choice")
+        rule.onNodeWithText("DeepSeek · Flash", substring = true).performClick(); settle()
+        assertEquals(com.advnotes.app.data.ProviderType.CUSTOM_OPENAI, st.state.value.provider)
+        rule.onNodeWithText("DeepSeek · Flash", substring = true).assertExists()
+        st.update { it.copy(provider = com.advnotes.app.data.ProviderType.OPENAI) }
+        st.setApiKey(com.advnotes.app.data.ProviderType.GEMINI, ""); st.setBaseUrl(com.advnotes.app.data.ProviderType.CUSTOM_OPENAI, "")
     }
 
     /** Films a scene for the project page: frames, and where taps and the pen were, for the overlays. */

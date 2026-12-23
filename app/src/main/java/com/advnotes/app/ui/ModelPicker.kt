@@ -261,6 +261,6 @@ private fun effortOptions(p: ProviderType): List<Pair<String, String>> = buildLi
     if (p == ProviderType.ANTHROPIC || p == ProviderType.CLAUDE_CODE || p == ProviderType.CUSTOM_ANTHROPIC) add("max" to tr("Max"))
 }
 
-private fun effortSuffix(e: String) = when (e) {
+internal fun effortSuffix(e: String) = when (e) {
     "low" -> " · " + tr("Low"); "medium" -> " · " + tr("Medium"); "high" -> " · " + tr("High"); "max" -> " · " + tr("Max"); else -> ""
 }

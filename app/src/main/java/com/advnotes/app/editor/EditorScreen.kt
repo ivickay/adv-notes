@@ -957,7 +957,8 @@ internal fun ToolBar(
                 FilterChip(m == tool.eraserMode, { onChange(tool.copy(eraserMode = m)) },
                     label = { Text(if (m == EraserMode.STROKE) tr("Whole stroke") else tr("Partial")) })
             }
-            Tool.LASSO, Tool.AI_LASSO -> LassoShapeChoice(tool, onChange)
+            Tool.LASSO -> LassoShapeChoice(tool, onChange)
+            Tool.AI_LASSO -> { LassoShapeChoice(tool, onChange); AiChoice(vertical) }
             Tool.STICKER -> {
                 BarButton(L.Rotate, tr("Turn")) { onChange(tool.copy(stickerTurn = (tool.stickerTurn + 1) % 4)) }
                 BarButton(L.Flip, tr("Flip"), selected = tool.stickerFlip) { onChange(tool.copy(stickerFlip = !tool.stickerFlip)) }
@@ -1087,7 +1088,8 @@ private fun ToolOptionsPopup(expanded: Boolean, tool: ToolState, onChange: (Tool
                             }
                         }
                     }
-                    Tool.LASSO, Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChoice(tool, onChange) }
+                    Tool.LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LassoShapeChoice(tool, onChange) }
+                    Tool.AI_LASSO -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { LassoShapeChoice(tool, onChange); AiChoice(false) }
                     Tool.STICKER -> {
                         StickerGrid(tool) { onChange(tool.copy(sticker = it)); onDismiss() }
                         ValueRow(tr("Size"), "${tool.stickerSize.roundToInt()}")
