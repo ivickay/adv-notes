@@ -44,6 +44,11 @@ class AiLassoTest {
         AiLasso.remember("aisol-1", v.raw)
         assertEquals(reply, AiLasso.replyFor("aisol-1"))
         assertEquals(null, AiLasso.replyFor("aisol-2"))
+        // DeepSeek writes the solution first and the action last.
+        assertEquals(Verdict.Solve("<p>x = 4</p>\n<p class=\"r\">so x is 4</p>"),
+            AiLasso.parse("Let me think about it.\n<p>x = 4</p>\n<p class=\"r\">so x is 4</p>\n\nACTION: SOLVE"))
+        // Thinking aloud with no solution before a closing action is still unreadable, not drawn.
+        assertEquals(null, AiLasso.parse("I think it is 4.\nACTION: SOLVE"))
         assertEquals(Verdict.Mistake(2, 2, 120f, 240f), AiLasso.parse("ACTION: MISTAKE lines=2 x=120-240"))
         assertEquals(Verdict.Mistake(3, 4, 120f, 240f), AiLasso.parse("**ACTION: MISTAKE lines=3-4 x=120-240**"))
     }

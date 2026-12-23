@@ -210,7 +210,7 @@ Write the solution as a plain HTML fragment using only these (no Markdown, LaTeX
 <span class="s">3x + 1</span> a square root (the sign is drawn for you)  <span class="b">12.5000 V</span> a boxed result
 <span class="l">lim<span>s → 0</span></span> a limit, with its condition underneath  <span class="o">Q</span> an overbar  <s>cancelled</s>  <sub> <sup>  <table><tr><td>  <ul><li>
 Greek letters and symbols such as × ÷ ± ≈ ≤ ≥ ≠ π θ Ω ∞ ∫ Σ Δ → ∠ ∴ are typed directly. Write < and & in text as &lt; and &amp;.
-Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect, circle and text. Lines are black and 2.5 wide by default; put red parts in <g class="r"> with stroke="currentColor", or fill="currentColor" for dots and arrowheads. Text is font-size 22 to 26. Plan the coordinates so that no label touches a line or another label: a character is about half the font size wide. Write every label in full, and draw the bar over an inverted signal as a short line above the letter."""
+Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect, circle and text. Lines are black and 2.5 wide by default; put red parts in <g class="r"> with stroke="currentColor", or fill="currentColor" for dots and arrowheads. Text is font-size 22 to 26. Plan the coordinates so that no label touches a line or another label: a character is about half the font size wide. Write every label in full, and draw the bar over an inverted signal as a short line above the letter. Write a subscript in a label as a smaller <tspan dy="5" font-size="16"> (and a superscript with dy="-8"), never with an underscore or a caret."""
 
     fun system(instructions: String): String = buildString {
         append(RULES)
@@ -225,13 +225,23 @@ Diagrams are inline <svg viewBox="0 0 640 300"> with line, polyline, path, rect,
 
     private val ACTION = Regex("""^[ \t*`]*ACTION:[ \t*]*(SOLVE|MISTAKE|TICK|NOTHING)\b(.*)$""", RegexOption.MULTILINE)
 
+    private fun fenceless(s: String) = s.trim().removePrefix("```html").removePrefix("```").removeSuffix("```").trim()
+
     /** Reads the AI's reply; null when it doesn't follow the format. Notes before the last action are ignored. */
     fun parse(reply: String): Verdict? {
         val m = ACTION.findAll(reply).lastOrNull() ?: return null
         return when (m.groupValues[1]) {
             "TICK" -> Verdict.Tick
             "NOTHING" -> Verdict.None
-            "SOLVE" -> reply.substring(m.range.last + 1).trim().removePrefix("```html").removePrefix("```").removeSuffix("```").trim().takeIf { it.isNotEmpty() }?.let { Verdict.Solve(it).apply { raw = reply } }
+            "SOLVE" -> (fenceless(reply.substring(m.range.last + 1)).takeIf { it.isNotEmpty() }
+                // Some models (DeepSeek) write the solution first and the action last: then it is what came before,
+                // from its first HTML line on (anything above that is the model thinking aloud).
+                ?: fenceless(reply.substring(0, m.range.first)).let { before ->
+                    val lines = before.lines()
+                    val first = lines.indexOfFirst { it.trimStart().startsWith("<") }
+                    if (first < 0) "" else lines.drop(first).joinToString("\n").trim()
+                }.takeIf { it.isNotEmpty() })
+                ?.let { Verdict.Solve(it).apply { raw = reply } }
             else -> {
                 val rest = m.groupValues[2]
                 val l = Regex("""lines?\s*=\s*(\d+)(?:\s*[-–]\s*(\d+))?""").find(rest)

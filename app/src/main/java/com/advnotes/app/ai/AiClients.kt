@@ -233,7 +233,8 @@ class OpenAiChatClient(
                 put("stream", true)
                 // Newer OpenAI models only accept max_completion_tokens; compatible servers expect max_tokens.
                 // Gemini counts its thinking in the limit, so it needs more room.
-                put(if (official) "max_completion_tokens" else "max_tokens", if (baseUrl.startsWith(Gemini.base)) 32000 else 8000)
+                // Gemini and DeepSeek count their thinking in the limit: a long question used all 8000 and sent back nothing.
+                put(if (official) "max_completion_tokens" else "max_tokens", if (baseUrl.startsWith(Gemini.base) || baseUrl.contains("deepseek.com")) 32000 else 8000)
                 if (effort.isNotBlank()) put("reasoning_effort", effort.replace("max", "high"))
                 putJsonArray("messages") { msgs.forEach { add(it) } }
                 if (offer) putJsonArray("tools") {
@@ -252,12 +253,15 @@ class OpenAiChatClient(
 
             data class Call(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder(), var extra: kotlinx.serialization.json.JsonObject? = null)
             val calls = sortedMapOf<Int, Call>()
+            // DeepSeek's thinking: it refuses the next round (HTTP 400) unless this comes back with the tool calls.
+            val reasoning = StringBuilder()
             try {
                 DevLog.add("ai", "→ $model (round ${round + 1}${if (offer) ", ${tools.size} tools" else ""})")
                 streamSse(rb.build()) { _, data ->
                     val o = runCatching { Http.json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return@streamSse
                     o["error"]?.let { throw AiException(it.obj()?.get("message").str() ?: it.toString()) }
                     val delta = o["choices"]?.jsonArray?.firstOrNull()?.obj()?.get("delta").obj()
+                    delta?.get("reasoning_content").str()?.let { reasoning.append(it) }
                     val text = delta?.get("content").str()
                     if (!text.isNullOrEmpty()) t.append(text)
                     (delta?.get("tool_calls") as? JsonArray)?.forEach { tc ->
@@ -283,6 +287,7 @@ class OpenAiChatClient(
             msgs += buildJsonObject {
                 put("role", "assistant")
                 if (roundText.isNotBlank()) put("content", roundText) else put("content", kotlinx.serialization.json.JsonNull)
+                if (reasoning.isNotEmpty()) put("reasoning_content", reasoning.toString())
                 putJsonArray("tool_calls") {
                     calls.values.forEachIndexed { i, c -> addJsonObject {
                         put("id", c.id.ifBlank { "call_$i" }); put("type", "function")

@@ -182,6 +182,24 @@ class ToolCallingTest {
             com.advnotes.app.ai.errorMessage(400, "[{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Function call is missing a thought_signature.\"\n  }\n}]"))
     }
 
+    /** DeepSeek's thinking must go back with its tool calls, and it gets room to think on long questions. */
+    @Test fun deepSeekReasoningGoesBack() = runBlocking {
+        ScriptedServer(listOf(
+            "text/event-stream" to sse(
+                """{"choices":[{"delta":{"reasoning_content":"I should check "}}]}""",
+                """{"choices":[{"delta":{"reasoning_content":"with Python."}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_d","type":"function","function":{"name":"run_python","arguments":"{\"code\":\"print(2**10)\"}"}}]}}]}""",
+                """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""", "[DONE]"),
+            "text/event-stream" to sse("""{"choices":[{"delta":{"content":"It is 1024."}}]}""", "[DONE]"),
+        )).use { s ->
+            // A local server stands in for api.deepseek.com; the limit is checked on the address below.
+            assertEquals("It is 1024.", OpenAiChatClient(s.url, "k", "deepseek-flash", official = false).complete(request()) {})
+            val msgs = Json.parseToJsonElement(s.bodies[1]).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
+            val assistant = msgs.first { it["role"]!!.jsonPrimitive.content == "assistant" }
+            assertEquals("I should check with Python.", assistant["reasoning_content"]!!.jsonPrimitive.content)
+        }
+    }
+
     @Test fun mcpClientInitialisesListsAndCalls() = runBlocking {
         ScriptedServer(
             listOf(
